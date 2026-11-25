@@ -2,7 +2,7 @@
 // Quando il Mac è raggiungibile prende la versione nuova; altrimenti usa quella salvata.
 const CACHE = 'luci-dmx';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.json', 'icon.svg',
-  'js/app.js', 'js/dmx.js', 'js/engine.js', 'js/fixtures.js', 'js/presets.js', 'js/viz.js', 'js/beat.js'];
+  'js/app.js', 'js/dmx.js', 'js/engine.js', 'js/fixtures.js', 'js/presets.js', 'js/viz.js', 'js/beat.js', 'js/shows.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

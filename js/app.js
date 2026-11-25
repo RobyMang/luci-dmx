@@ -4,6 +4,7 @@ import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from '.
 import { Stage, defaultLayout } from './viz.js';
 import { BeatDetector } from './beat.js';
 import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
+import { SHOWS, ShowPlayer } from './shows.js';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -37,6 +38,10 @@ const cfg = {
   seqGroup: saved.seqGroup || 'all',
   presetsRev: saved.presetsRev || 0,
   locked: !!saved.locked,
+  seqRandom: saved.seqRandom ?? true,
+  theme: saved.theme || 'viola',
+  bright: saved.bright ?? 1,
+  favInit: !!saved.favInit,
 };
 
 // scene pronte: aggiunte una volta (quelle già presenti con lo stesso nome non si toccano)
@@ -47,6 +52,13 @@ if (cfg.presetsRev < PRESETS_REV) {
   cfg.scenes = [...fresh, ...cfg.scenes];
   cfg.presetsRev = PRESETS_REV;
   store.save({ ...saved, ...cfg });
+}
+
+// preferite di partenza (solo la prima volta; poi decidi tu con ★)
+if (!cfg.favInit) {
+  const DEF = ['Natale classico', 'Festa di Natale', 'Disco party', 'Salsa', 'Lento romantico', 'Bianco caldo', 'Luce di servizio', 'Fine serata'];
+  for (const s of cfg.scenes) if (DEF.includes(s.name)) s.fav = true;
+  cfg.favInit = true;
 }
 
 defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
@@ -157,7 +169,9 @@ document.querySelectorAll('#bumps button').forEach((b) => {
   ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => b.addEventListener(ev, release));
   b.addEventListener('contextmenu', (e) => e.preventDefault());
 });
+let showBump = null; // tasto acceso da uno spettacolo
 function bumpOut(out) {
+  const bump = bumpsDown.length ? bumpsDown[bumpsDown.length - 1].split(':')[1] : showBump;
   if (!bump) return out;
   if (bump === 'flash') return out.map((o) => ({ ...o, dim: 1, strobe: 0, r: 1, g: 1, b: 1 }));
   if (bump === 'strobe') return out.map((o) => ({ ...o, dim: 1, strobe: 0.85, r: 1, g: 1, b: 1 }));
@@ -235,7 +249,8 @@ $('#freeze').onclick = () => {
   engine.color = { ...engine.color, type: 'none' };
   engine.blackout = false;
   $('#blackout').classList.remove('on');
-  if (seq.on) $('#seqToggle').click();
+  if (seq.on) setSeq(false);
+  stopShow();
   activeScene = -1;
   syncLive();
   drawScenes();
@@ -257,17 +272,25 @@ beat.onBeat = () => {
   $('#mic').classList.add('hit');
   setTimeout(() => $('#mic').classList.remove('hit'), 90);
 };
-$('#mic').onclick = async () => {
-  if (beat.on) { beat.stop(); $('#mic').classList.remove('on'); toast('Tempo manuale'); return; }
+function micUi() {
+  $('#mic').classList.toggle('on', beat.on);
+  $('#seqMic').classList.toggle('on', beat.on);
+  $('#seqMic').textContent = beat.on ? '🎤 Segue la musica ✓' : '🎤 Segui la musica';
+}
+async function toggleMic(want = !beat.on) {
+  if (!want) { if (beat.on) { beat.stop(); toast('Tempo manuale'); } micUi(); return; }
+  if (beat.on) return;
   if (!BeatDetector.supported()) return toast('Microfono non disponibile in questo browser');
   try {
     await beat.start();
-    $('#mic').classList.add('on');
     toast('Ascolto la musica: il tempo si regola da solo');
   } catch (e) {
     toast('Microfono non autorizzato: ' + (e.message || e));
   }
-};
+  micUi();
+}
+$('#mic').onclick = () => toggleMic();
+$('#seqMic').onclick = () => toggleMic();
 
 $('#blackout').onclick = () => {
   engine.blackout = !engine.blackout;
@@ -462,8 +485,17 @@ function drawUpdateBtn() {
   b.hidden = !s;
   if (s) b.textContent = `⟳ Aggiorna "${s.name}"`;
 }
+function drawFavs() {
+  const favs = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.fav);
+  $('#favs').replaceChildren(...(favs.length ? favs.map(([s, i]) => h('button', {
+    class: 'fav' + (i === activeScene ? ' on' : ''),
+    style: `--g:linear-gradient(135deg,${sceneColors(s.snap).join(',')})`,
+    onclick: () => { stopShow(); recall(i); },
+  }, h('span', {}, s.name))) : [h('div', { class: 'empty' }, 'Nessuna preferita: vai in Scene → Modifica e tocca ☆ sulle scene che usi di più.')]));
+}
 function drawScenes() {
   drawUpdateBtn();
+  drawFavs();
   const list = $('#scenes');
   if (!cfg.scenes.length) {
     list.replaceChildren(h('div', { class: 'empty' }, 'Nessuna scena salvata. Prepara le luci nella pagina Live e premi "Salva scena attuale".'));
@@ -475,6 +507,7 @@ function drawScenes() {
       .filter((x) => x && x !== 'Fermo' && x !== 'Fisso').join(' · ');
     return h('button', {
       class: 'scene' + (i === activeScene ? ' on' : ''),
+      style: `--g:linear-gradient(135deg,${cols.join(',')})`,
       onclick: () => {
         if (editScenes) {
           const name = prompt('Nome della scena', s.name);
@@ -497,6 +530,10 @@ function drawScenes() {
         }
       },
     }, '✕'),
+    editScenes && h('button', {
+      class: 'star' + (s.fav ? ' on' : ''), title: 'Preferita (compare nella pagina Live)',
+      onclick: (e) => { e.stopPropagation(); s.fav = !s.fav; persist(); drawScenes(); },
+    }, s.fav ? '★' : '☆'),
     editScenes && h('button', {
       class: 'upd', title: 'Sostituisci con le luci attuali',
       onclick: (e) => { e.stopPropagation(); updateScene(i); },
@@ -529,18 +566,32 @@ $('#fadeCtl').replaceChildren(fader({
   label: 'Dissolvenza tra le scene', min: 0, max: 10, step: 0.1, value: cfg.fade,
   fmt: (v) => (v ? v.toFixed(1) + ' s' : 'istantaneo'), oninput: (v) => { cfg.fade = v; persist(); },
 }));
-$('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia scena ogni',
-  seg([[1, '1'], [2, '2'], [4, '4'], [8, '8'], [16, '16'], [32, '32']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti'));
-$('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene da usare',
-  seg([['all', 'Tutte'], ...GROUPS], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
-const seqList = () => cfg.scenes.map((s, i) => [s, i]).filter(([s]) => cfg.seqGroup === 'all' || s.group === cfg.seqGroup).map(([, i]) => i);
-$('#seqToggle').onclick = () => {
-  if (!seq.on && seqList().length < 2) return toast('Servono almeno 2 scene in questo gruppo');
-  seq.on = !seq.on;
-  seq.last = -1;
-  $('#seqToggle').textContent = seq.on ? '■ Ferma sequenza' : '▶ Avvia sequenza';
+$('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia ogni',
+  seg([[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti',
+  toggle('A caso', () => cfg.seqRandom, (v) => (cfg.seqRandom = v))));
+$('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene',
+  seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
+const seqList = () => cfg.scenes.map((s, i) => [s, i])
+  .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup)).map(([, i]) => i);
+function seqNext() {
+  const list = seqList();
+  if (!list.length) return;
+  let next;
+  if (cfg.seqRandom && list.length > 1) {
+    const others = list.filter((i) => i !== activeScene);
+    next = others[Math.floor(Math.random() * others.length)];
+  } else next = list[(list.indexOf(activeScene) + 1) % list.length];
+  recall(next);
+}
+function setSeq(on) {
+  if (on && seqList().length < 2) return toast('Servono almeno 2 scene in questo gruppo');
+  seq.on = on;
+  seq.last = Math.floor(engine.phase / cfg.seqBeats);
+  $('#seqToggle').textContent = seq.on ? '■ Ferma' : '▶ Avvia';
   $('#seqToggle').classList.toggle('on', seq.on);
-};
+  if (on) { stopShow(); seqNext(); }
+}
+$('#seqToggle').onclick = () => setSeq(!seq.on);
 
 // ---------- TEST CANALI ----------
 let testFx = 0;
@@ -635,10 +686,30 @@ function drawOuts() {
 }
 $('#outPill').onclick = () => document.querySelector('.tabs button[data-tab=setup]').click();
 
+// schermo sempre acceso finché l'app è aperta (se si spegne, Chrome rallenta l'invio al cavo)
 let wake = null;
-async function requestWake() { try { wake = await navigator.wakeLock?.request('screen'); } catch {} }
-function releaseWake() { try { wake?.release(); } catch {} wake = null; }
-document.addEventListener('visibilitychange', () => { if (output?.running && document.visibilityState === 'visible') requestWake(); });
+async function requestWake() {
+  if (wake && !wake.released) return;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function releaseWake() {}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') requestWake(); });
+document.addEventListener('pointerdown', () => requestWake(), { capture: true });
+requestWake();
+
+// avviso grande se il cavo si stacca (o non è collegato) mentre l'uscita scelta è il cavo
+let cableWasLost = false;
+const cableLost = () => cfg.output !== 'sim' && !(output && output.running && !output.error);
+function checkCable() {
+  const lost = cableLost();
+  $('#cableAlert').hidden = !lost;
+  if (lost && !cableWasLost && navigator.userActivation?.hasBeenActive) { try { navigator.vibrate?.([400, 150, 400, 150, 400]); } catch {} }
+  if (!lost && cableWasLost) toast('Cavo DMX ricollegato ✓');
+  cableWasLost = lost;
+}
+$('#cableRetry').onclick = async () => { await autoConnect(); if (cableLost()) useOutput(cfg.output); };
+$('#cableSim').onclick = () => useOutput('sim');
+setTimeout(() => setInterval(checkCable, 700), 2500); // all'avvio lascia il tempo di ricollegarsi
 
 // ---------- IMPOSTAZIONI: patch e profilo ----------
 const chCount = (i) => profileOf(i).channels.length;
@@ -810,6 +881,52 @@ $('#resetAll').onclick = () => {
   location.reload();
 };
 
+// ---------- schermo: tema e luminosità ----------
+const THEMES = [['viola', 'Viola'], ['natale', '🎄 Natale'], ['notte', 'Rosso notte']];
+function applyScreen() {
+  document.documentElement.dataset.theme = cfg.theme;
+  $('#screenDim').style.opacity = String((1 - cfg.bright) * 0.85);
+  $('#brightBtn').textContent = cfg.bright > 0.8 ? '☀' : cfg.bright > 0.45 ? '◐' : '☾';
+}
+$('#screenCtl').replaceChildren(
+  h('div', { class: 'ctlrow' }, 'Tema', seg(THEMES, cfg.theme, (v) => { cfg.theme = v; applyScreen(); persist(); })),
+  fader({ label: 'Luminosità schermo (in sala buia abbassala)', min: 20, max: 100, value: Math.round(cfg.bright * 100), fmt: pct,
+    oninput: (v) => { cfg.bright = v / 100; applyScreen(); persist(); } }));
+$('#brightBtn').onclick = () => {
+  cfg.bright = cfg.bright > 0.8 ? 0.6 : cfg.bright > 0.45 ? 0.35 : 1;
+  applyScreen();
+  persist();
+  toast('Luminosità schermo ' + Math.round(cfg.bright * 100) + '%');
+};
+applyScreen();
+
+// ---------- spettacoli ----------
+const player = new ShowPlayer({
+  recallByName: (name, fade) => {
+    const i = cfg.scenes.findIndex((s) => s.name === name);
+    if (i < 0) return;
+    const f = cfg.fade;
+    cfg.fade = fade;
+    recall(i);
+    cfg.fade = f;
+  },
+  onEnd: () => { showBump = null; $('#countdown').hidden = true; drawShows(); },
+});
+function stopShow() { player.stop(); }
+function drawShows() {
+  $('#shows').replaceChildren(...SHOWS.map((sh) => h('button', {
+    class: 'show' + (player.show === sh ? ' on' : ''),
+    onclick: () => {
+      if (player.show === sh) { stopShow(); return; }
+      if (seq.on) setSeq(false);
+      engine.blackout = false;
+      $('#blackout').classList.remove('on');
+      player.start(sh);
+      drawShows();
+    },
+  }, h('i', {}, sh.icon), h('b', {}, sh.name), h('small', {}, player.show === sh ? 'tocca per fermare' : sh.note))));
+}
+
 // ---------- ciclo principale ----------
 const stage = new Stage($('#stage'), {
   // tocco su un faro nel disegno: lo seleziona
@@ -838,13 +955,17 @@ function frame(now) {
 
   if (seq.on) {
     const step = Math.floor(engine.phase / cfg.seqBeats);
-    const list = seqList();
-    if (step !== seq.last && list.length) {
-      seq.last = step;
-      seq.idx = list[(list.indexOf(activeScene) + 1) % list.length];
-      recall(seq.idx);
-    }
-  }
+    if (step !== seq.last) { seq.last = step; seqNext(); }
+    $('#seqProg').style.width = ((engine.phase / cfg.seqBeats) % 1) * 100 + '%';
+  } else $('#seqProg').style.width = '0';
+
+  const sh = player.tick(dt);
+  showBump = sh?.bump || null;
+  const cd = $('#countdown');
+  const label = sh ? (sh.count ?? sh.text ?? '') : '';
+  cd.hidden = !label;
+  if (label && cd.textContent !== String(label)) cd.textContent = label;
+  cd.classList.toggle('txt', typeof label === 'string' && label.length > 3);
 
   const out = bumpOut(calibOut(engine.tick(dt)));
   renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
@@ -871,6 +992,8 @@ drawOuts();
 drawPatch();
 drawProfile();
 drawCalib();
+drawShows();
+micUi();
 updatePill();
 autoConnect();
 setLocked(cfg.locked);

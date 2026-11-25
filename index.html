@@ -22,10 +22,17 @@
       <button id="tap" class="tap">TAP</button>
       <button id="mic" class="tap mic" title="Prendi il tempo dalla musica col microfono">🎤 AUTO</button>
     </div>
+    <button id="brightBtn" class="lock" title="Luminosità dello schermo del tablet">☀</button>
     <button id="lockBtn" class="lock" title="Blocco festa: tocca per bloccare, tieni premuto 2 secondi per sbloccare">🔓</button>
     <button id="freeze" class="freeze" title="Ferma effetti, strobo e sequenza: le luci restano accese così come sono">STOP</button>
     <button id="blackout" class="blackout">BLACKOUT</button>
   </header>
+
+  <div class="alert" id="cableAlert" hidden>
+    <b>⚠ CAVO DMX STACCATO</b><span>Le luci restano sull'ultimo comando. Ricollega il cavo al tablet: si riaggancia da solo.</span>
+    <button class="btn" id="cableRetry">Ricollega</button>
+    <button class="btn" id="cableSim">Usa solo simulatore</button>
+  </div>
 
   <nav class="tabs">
     <button data-tab="live" class="on">Live</button>
@@ -38,7 +45,27 @@
     <!-- LIVE -->
     <section id="tab-live" class="tab on">
       <div class="stage"><canvas id="stage"></canvas><div class="stage-tools"><button class="stage-btn" id="layoutReset" hidden>↺ Iniziale</button><button class="stage-btn" id="layoutBtn">✥ Sposta fari</button></div></div>
-      <div class="chips" id="sel"></div>
+      <div class="card fav-card">
+        <h3>Scene preferite <small>scegli quali con ★ in Scene → Modifica</small></h3>
+        <div class="favs" id="favs"></div>
+      </div>
+      <div class="grid quick">
+        <div class="card">
+          <h3>Pilota automatico <small>cambia scena da solo a tempo di musica</small></h3>
+          <div class="row" style="margin-top:0">
+            <button class="btn big" id="seqToggle">▶ Avvia</button>
+            <button class="btn big" id="seqMic">🎤 Segui la musica</button>
+          </div>
+          <div class="seqbar"><i id="seqProg"></i></div>
+          <div id="seqCtl"></div>
+          <div id="seqGroup"></div>
+        </div>
+        <div class="card">
+          <h3>Spettacoli <small>un tocco e parte la sequenza</small></h3>
+          <div class="shows" id="shows"></div>
+        </div>
+      </div>
+      <div class="chips" id="sel" style="margin-top:12px"></div>
       <div class="grid">
         <div class="card">
           <h3>Colore</h3>
@@ -77,14 +104,6 @@
           <button class="btn" id="editScenes">Modifica</button>
         </div>
         <div id="fadeCtl"></div>
-      </div>
-      <div class="card">
-        <h3>Sequenza automatica <small>passa da una scena all'altra a tempo</small></h3>
-        <div class="row">
-          <button class="btn big" id="seqToggle">▶ Avvia sequenza</button>
-        </div>
-        <div id="seqCtl"></div>
-        <div id="seqGroup"></div>
       </div>
     </section>
 
@@ -126,6 +145,10 @@
         <div id="profile"></div>
       </div>
       <div class="card">
+        <h3>Schermo <small>colori dell'app e luminosità del tablet</small></h3>
+        <div id="screenCtl"></div>
+      </div>
+      <div class="card">
         <h3>Backup</h3>
         <div class="row">
           <button class="btn" id="exportBtn">Esporta configurazione</button>
@@ -144,6 +167,8 @@
   </div>
 
   <div class="toast" id="toast"></div>
+  <div class="countdown" id="countdown" hidden></div>
+  <div class="screen-dim" id="screenDim"></div>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

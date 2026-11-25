@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#07070d">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Luci DMX</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo"></span><b>LUCI</b><small>DMX</small></div>
+    <button id="outPill" class="pill" title="Uscita DMX"><i class="dot"></i><span id="outLabel">Simulatore</span></button>
+    <div class="spacer"></div>
+    <div class="bpm">
+      <button id="bpmDown" aria-label="BPM meno">−</button>
+      <div class="bpmval"><b id="bpmVal">120</b><small>BPM</small></div>
+      <button id="bpmUp" aria-label="BPM più">+</button>
+      <button id="tap" class="tap">TAP</button>
+      <button id="mic" class="tap mic" title="Prendi il tempo dalla musica col microfono">🎤 AUTO</button>
+    </div>
+    <button id="lockBtn" class="lock" title="Blocco festa: tocca per bloccare, tieni premuto 2 secondi per sbloccare">🔓</button>
+    <button id="freeze" class="freeze" title="Ferma effetti, strobo e sequenza: le luci restano accese così come sono">STOP</button>
+    <button id="blackout" class="blackout">BLACKOUT</button>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="live" class="on">Live</button>
+    <button data-tab="scene">Scene</button>
+    <button data-tab="test">Test canali</button>
+    <button data-tab="setup">Impostazioni</button>
+  </nav>
+
+  <main>
+    <!-- LIVE -->
+    <section id="tab-live" class="tab on">
+      <div class="stage"><canvas id="stage"></canvas><div class="stage-tools"><button class="stage-btn" id="layoutReset" hidden>↺ Iniziale</button><button class="stage-btn" id="layoutBtn">✥ Sposta fari</button></div></div>
+      <div class="chips" id="sel"></div>
+      <div class="grid">
+        <div class="card">
+          <h3>Colore</h3>
+          <div class="swatches" id="swatches"></div>
+        </div>
+        <div class="card">
+          <h3>Intensità</h3>
+          <div id="levels"></div>
+        </div>
+        <div class="card">
+          <h3>Posizione <small>trascina per muovere le teste selezionate</small></h3>
+          <div class="xy" id="xy"><div class="xy-cross"></div></div>
+          <div class="row" id="posPresets"></div>
+        </div>
+        <div class="card">
+          <h3>Movimento automatico</h3>
+          <div class="fxgrid" id="moveFx"></div>
+          <div id="moveCtl"></div>
+        </div>
+        <div class="card">
+          <h3>Effetti colore</h3>
+          <div class="fxgrid" id="colorFx"></div>
+          <div id="colorCtl"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SCENE -->
+    <section id="tab-scene" class="tab">
+      <div class="card">
+        <h3>Scene <small>tocca per richiamare</small></h3>
+        <div class="scenes" id="scenes"></div>
+        <div class="row">
+          <button class="btn primary" id="saveScene">＋ Salva scena attuale</button>
+          <button class="btn" id="updateScene" hidden></button>
+          <button class="btn" id="editScenes">Modifica</button>
+        </div>
+        <div id="fadeCtl"></div>
+      </div>
+      <div class="card">
+        <h3>Sequenza automatica <small>passa da una scena all'altra a tempo</small></h3>
+        <div class="row">
+          <button class="btn big" id="seqToggle">▶ Avvia sequenza</button>
+        </div>
+        <div id="seqCtl"></div>
+        <div id="seqGroup"></div>
+      </div>
+    </section>
+
+    <!-- TEST -->
+    <section id="tab-test" class="tab">
+      <div class="card">
+        <h3>Test canali <small>muovi un fader per scoprire cosa fa ogni canale</small></h3>
+        <div class="chips" id="testSel"></div>
+        <div class="faders" id="testFaders"></div>
+        <div class="row">
+          <button class="btn" id="testRelease">Rilascia tutto</button>
+          <button class="btn warn" id="resetHeads">Reset teste</button>
+        </div>
+        <p class="hint">Mentre un fader è "attivo" (bordo viola) comanda lui quel canale. "Rilascia tutto" restituisce il controllo alla pagina Live.
+          Se un canale fa una cosa diversa dal nome, correggilo in Impostazioni → Profilo canali.</p>
+      </div>
+    </section>
+
+    <!-- SETUP -->
+    <section id="tab-setup" class="tab">
+      <div class="card">
+        <h3>Uscita DMX</h3>
+        <div class="outs" id="outs"></div>
+        <p class="hint" id="outHint"></p>
+      </div>
+      <div class="card">
+        <h3>Fari <small>nome, indirizzo DMX e inversioni</small></h3>
+        <div id="patch"></div>
+      </div>
+      <div class="card">
+        <h3>Centro pista <small>fai puntare tutte le teste allo stesso punto</small></h3>
+        <p class="hint">Metti un oggetto al centro della pista. Tocca una testa: si accende bianca e punta al "centro".
+          Trascina il dito nel riquadro finché il fascio colpisce l'oggetto (frecce e "Passo fine" per i ritocchi), poi passa alla testa dopo.
+          Con "Tutte" le vedi insieme per controllare. Da quel momento "Centro", "Ventaglio" e tutti i movimenti partono da lì.</p>
+        <div id="calib"></div>
+      </div>
+      <div class="card">
+        <h3>Profilo canali <small id="profileName"></small></h3>
+        <div id="profile"></div>
+      </div>
+      <div class="card">
+        <h3>Backup</h3>
+        <div class="row">
+          <button class="btn" id="exportBtn">Esporta configurazione</button>
+          <label class="btn">Importa<input type="file" id="importFile" accept="application/json" hidden></label>
+          <button class="btn warn" id="resetAll">Ripristina predefiniti</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- tasti "tieni premuto": valgono solo finché il dito resta giù -->
+  <div class="bumps" id="bumps">
+    <button data-bump="flash">FLASH<small>tieni premuto</small></button>
+    <button data-bump="strobe">STROBO<small>tieni premuto</small></button>
+    <button data-bump="black">BUIO<small>tieni premuto</small></button>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

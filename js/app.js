@@ -1,0 +1,880 @@
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES } from './fixtures.js';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js';
+import { Stage, defaultLayout } from './viz.js';
+import { BeatDetector } from './beat.js';
+import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
+
+// ---------- memoria locale ----------
+const KEY = 'luci-dmx-v1';
+const store = {
+  load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } },
+  save(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch {} },
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const saved = store.load();
+// --- migrazione da versioni precedenti ---
+// v1: un solo profilo (teste); profili teste non ancora corretti a mano -> schema nuovo
+if (saved.profile && !saved.profiles) {
+  saved.profiles = (saved.profile.rev ?? 0) >= PROFILE_REV ? { head: saved.profile } : {};
+  delete saved.profile;
+}
+if (saved.profiles?.head && (saved.profiles.head.rev ?? 0) < PROFILE_REV) delete saved.profiles.head;
+if (saved.profiles?.par && (saved.profiles.par.rev ?? 0) < PAR_REV) delete saved.profiles.par;
+// v1: patch con sole teste -> aggiungi i PAR
+if (saved.patch && !saved.patch.some((p) => p.type === 'par')) {
+  saved.patch = [...saved.patch.map((p) => ({ type: 'head', ...p })), ...clone(DEFAULT_PATCH.filter((p) => p.type === 'par'))];
+}
+
+const cfg = {
+  patch: saved.patch || clone(DEFAULT_PATCH),
+  profiles: { ...clone(DEFAULT_PROFILES), ...(saved.profiles || {}) },
+  scenes: saved.scenes || [],
+  fade: saved.fade ?? 1,
+  seqBeats: saved.seqBeats ?? 8,
+  bpm: saved.bpm ?? 120,
+  output: saved.output || 'sim', // ultima uscita scelta: si ricollega da sola all'avvio
+  seqGroup: saved.seqGroup || 'all',
+  presetsRev: saved.presetsRev || 0,
+  locked: !!saved.locked,
+};
+
+// scene pronte: aggiunte una volta (quelle già presenti con lo stesso nome non si toccano)
+for (const s of cfg.scenes) s.group ||= 'mie';
+if (cfg.presetsRev < PRESETS_REV) {
+  const names = new Set(cfg.scenes.map((s) => s.name));
+  const fresh = buildPresets(cfg.patch).filter((p) => !names.has(p.name));
+  cfg.scenes = [...fresh, ...cfg.scenes];
+  cfg.presetsRev = PRESETS_REV;
+  store.save({ ...saved, ...cfg });
+}
+
+defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
+const N = cfg.patch.length;
+const isHead = (i) => cfg.patch[i].type !== 'par';
+const profileOf = (i) => cfg.profiles[cfg.patch[i].type] || cfg.profiles.head;
+const engine = new Engine(N, cfg.patch.map((p, i) => isHead(i)));
+engine.bpm = cfg.bpm;
+if (saved.live) engine.apply(saved.live, 0);
+
+const universe = new Universe();
+const overrides = new Map(); // canale assoluto -> valore (pagina Test)
+let output = null; // null = solo simulatore
+let selected = new Set([...Array(N).keys()]);
+let activeScene = -1;
+let lastScene = -1; // ultima scena richiamata/salvata (resta anche se poi ritocchi le luci)
+const seq = { on: false, last: -1, idx: -1 };
+
+let saveTimer = null;
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => store.save({ ...cfg, bpm: engine.bpm, live: engine.snapshot() }), 300);
+}
+
+// ---------- helper DOM ----------
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c);
+  return el;
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 2600);
+}
+function setFill(input) {
+  const p = ((input.value - input.min) / (input.max - input.min)) * 100;
+  input.style.setProperty('--p', p + '%');
+}
+function fader({ label, min = 0, max = 100, step = 1, value, fmt = (v) => v, oninput }) {
+  const val = h('b', {}, fmt(value));
+  const inp = h('input', { type: 'range', min, max, step, value });
+  setFill(inp);
+  inp.addEventListener('input', () => {
+    setFill(inp);
+    val.textContent = fmt(+inp.value);
+    oninput(+inp.value);
+  });
+  const wrap = h('div', { class: 'fader' }, h('div', { class: 'lbl' }, h('span', {}, label), val), inp);
+  wrap.set = (v) => { inp.value = v; setFill(inp); val.textContent = fmt(v); };
+  return wrap;
+}
+function seg(options, current, onpick) {
+  const el = h('div', { class: 'seg' });
+  const draw = (cur) => {
+    el.replaceChildren(...options.map(([v, l]) =>
+      h('button', { class: v === cur ? 'on' : '', onclick: () => { onpick(v); draw(v); } }, l)));
+  };
+  draw(current);
+  return el;
+}
+const pct = (v) => Math.round(v) + '%';
+const sel = () => [...selected];
+function forSel(fn) {
+  engine.trans = null;
+  for (const i of sel()) fn(engine.fx[i], i);
+  activeScene = -1;
+  persist();
+}
+
+// ---------- tabs ----------
+document.querySelectorAll('.tabs button').forEach((b) =>
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
+    if (b.dataset.tab === 'test') drawTest();
+    if (b.dataset.tab === 'scene') drawScenes();
+  }));
+
+// ---------- tasti "tieni premuto" (più dita insieme: vince l'ultimo premuto) ----------
+const bumpsDown = [];
+let bump = null; // null | 'flash' | 'strobe' | 'black'
+document.querySelectorAll('#bumps button').forEach((b) => {
+  const kind = b.dataset.bump;
+  const release = (e) => {
+    const k = bumpsDown.indexOf(e.pointerId + ':' + kind);
+    if (k < 0) return;
+    bumpsDown.splice(k, 1);
+    b.classList.toggle('on', bumpsDown.some((x) => x.endsWith(':' + kind)));
+    bump = bumpsDown.length ? bumpsDown[bumpsDown.length - 1].split(':')[1] : null;
+  };
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { b.setPointerCapture(e.pointerId); } catch {}
+    bumpsDown.push(e.pointerId + ':' + kind);
+    bump = kind;
+    b.classList.add('on');
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => b.addEventListener(ev, release));
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+});
+function bumpOut(out) {
+  if (!bump) return out;
+  if (bump === 'flash') return out.map((o) => ({ ...o, dim: 1, strobe: 0, r: 1, g: 1, b: 1 }));
+  if (bump === 'strobe') return out.map((o) => ({ ...o, dim: 1, strobe: 0.85, r: 1, g: 1, b: 1 }));
+  return out.map((o) => ({ ...o, dim: 0 }));
+}
+
+// ---------- blocco festa: niente impostazioni, test o modifiche alle scene ----------
+function setLocked(on) {
+  cfg.locked = on;
+  document.body.classList.toggle('locked', on);
+  $('#lockBtn').textContent = on ? '🔒' : '🔓';
+  $('#lockBtn').classList.toggle('on', on);
+  if (on) {
+    const cur = document.querySelector('.tabs button.on')?.dataset.tab;
+    if (cur === 'test' || cur === 'setup') document.querySelector('.tabs button[data-tab=live]').click();
+    if (editScenes) $('#editScenes').click();
+    if (stage.editing) setLayoutEdit(false);
+  }
+  persist();
+}
+{
+  const lb = $('#lockBtn');
+  let hold = null;
+  lb.addEventListener('pointerdown', () => {
+    if (!cfg.locked) return;
+    lb.classList.add('holding');
+    hold = setTimeout(() => { hold = null; lb.classList.remove('holding'); setLocked(false); toast('Sbloccato'); }, 2000);
+  });
+  const cancel = () => {
+    lb.classList.remove('holding');
+    if (hold) { clearTimeout(hold); hold = null; toast('Tieni premuto il lucchetto 2 secondi per sbloccare'); }
+  };
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => lb.addEventListener(ev, cancel));
+  lb.addEventListener('click', () => {
+    if (cfg.locked) return;
+    setLocked(true);
+    toast('Bloccato: per sbloccare tieni premuto il lucchetto 2 secondi');
+  });
+  lb.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+// ---------- header: BPM, tap, blackout ----------
+function setBpm(v) {
+  engine.bpm = Math.max(30, Math.min(240, Math.round(v)));
+  $('#bpmVal').textContent = engine.bpm;
+  persist();
+}
+setBpm(engine.bpm);
+$('#bpmDown').onclick = () => setBpm(engine.bpm - 1);
+$('#bpmUp').onclick = () => setBpm(engine.bpm + 1);
+let taps = [];
+$('#tap').addEventListener('pointerdown', () => {
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now);
+  taps = taps.slice(-6);
+  if (taps.length >= 2) {
+    const avg = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+    setBpm(60000 / avg);
+    engine.phase = Math.round(engine.phase); // allinea il battito al tocco
+  }
+  $('#tap').classList.add('hit');
+  setTimeout(() => $('#tap').classList.remove('hit'), 100);
+});
+// STOP: blocca tutto com'è in questo istante (colori e posizioni), toglie effetti, strobo e sequenza.
+// Le luci restano accese: è il contrario del blackout.
+$('#freeze').onclick = () => {
+  const out = engine.out;
+  engine.trans = null;
+  engine.fx = engine.fx.map((f, i) => {
+    const o = out[i] || f;
+    return { ...f, pan: o.pan, tilt: o.tilt, r: o.r, g: o.g, b: o.b, strobe: 0, dim: f.dim > 0.05 ? f.dim : 1 };
+  });
+  engine.move = { ...engine.move, type: 'none' };
+  engine.color = { ...engine.color, type: 'none' };
+  engine.blackout = false;
+  $('#blackout').classList.remove('on');
+  if (seq.on) $('#seqToggle').click();
+  activeScene = -1;
+  syncLive();
+  drawScenes();
+  persist();
+  $('#freeze').classList.add('hit');
+  setTimeout(() => $('#freeze').classList.remove('hit'), 250);
+  toast('Fermato: luci accese e ferme');
+};
+// tempo automatico dal microfono
+const beat = new BeatDetector();
+beat.onTempo = (bpm) => {
+  // piccoli scarti: avvicinamento morbido; grandi (cambio canzone): salto
+  setBpm(Math.abs(bpm - engine.bpm) > 6 ? bpm : engine.bpm * 0.8 + bpm * 0.2);
+};
+beat.onBeat = () => {
+  // riallinea il battito degli effetti al colpo di cassa
+  const frac = engine.phase - Math.round(engine.phase);
+  if (Math.abs(frac) < 0.35) engine.phase -= frac * 0.3;
+  $('#mic').classList.add('hit');
+  setTimeout(() => $('#mic').classList.remove('hit'), 90);
+};
+$('#mic').onclick = async () => {
+  if (beat.on) { beat.stop(); $('#mic').classList.remove('on'); toast('Tempo manuale'); return; }
+  if (!BeatDetector.supported()) return toast('Microfono non disponibile in questo browser');
+  try {
+    await beat.start();
+    $('#mic').classList.add('on');
+    toast('Ascolto la musica: il tempo si regola da solo');
+  } catch (e) {
+    toast('Microfono non autorizzato: ' + (e.message || e));
+  }
+};
+
+$('#blackout').onclick = () => {
+  engine.blackout = !engine.blackout;
+  $('#blackout').classList.toggle('on', engine.blackout);
+};
+
+// ---------- LIVE: selezione ----------
+function drawSel() {
+  const all = [...Array(N).keys()];
+  const groups = [
+    ['Tutti', all],
+    ['Teste', all.filter(isHead)],
+    ['PAR', all.filter((i) => !isHead(i))],
+    ...cfg.patch.map((p, i) => [p.name, [i]]),
+  ].filter(([, ids]) => ids.length);
+  const same = (a) => a.length === selected.size && a.every((i) => selected.has(i));
+  $('#sel').replaceChildren(...groups.map(([label, ids]) =>
+    h('button', {
+      class: 'chip' + (same(ids) ? ' on' : ''),
+      onclick: () => {
+        // tocco su una singola testa già nel gruppo -> aggiungi/togli (multi-selezione)
+        if (ids.length === 1 && selected.size < N && !same(ids)) {
+          selected.has(ids[0]) ? selected.delete(ids[0]) : selected.add(ids[0]);
+          if (!selected.size) selected = new Set(ids);
+        } else selected = new Set(ids);
+        drawSel();
+        syncLive();
+      },
+    }, label)));
+}
+
+// ---------- LIVE: colori ----------
+const COLORS = [
+  ['Rosso', '#ff0000'], ['Arancio', '#ff4a00'], ['Ambra', '#ff9a00'], ['Giallo', '#ffe600'],
+  ['Lime', '#7dff00'], ['Verde', '#00ff2a'], ['Acqua', '#00ffa0'], ['Ciano', '#00e5ff'],
+  ['Azzurro', '#0077ff'], ['Blu', '#1500ff'], ['Viola', '#7a00ff'], ['Magenta', '#ff00e1'],
+  ['Rosa', '#ff2a6d'], ['Bianco', '#ffffff'],
+];
+function pickColor(hex) {
+  const [r, g, b] = hexToRgb(hex);
+  forSel((f) => Object.assign(f, { r, g, b }));
+  if (engine.color.type === 'rainbow' || engine.color.type === 'random') setColorFx('none');
+  drawSwatches();
+}
+function drawSwatches() {
+  const cur = engine.fx[sel()[0]];
+  const curHex = cur ? rgbToHex(cur.r, cur.g, cur.b) : '';
+  const custom = h('input', { type: 'color', value: curHex || '#ffffff' });
+  custom.addEventListener('input', () => pickColor(custom.value));
+  $('#swatches').replaceChildren(
+    ...COLORS.map(([name, hex]) => h('button', {
+      class: 'sw' + (hex === curHex ? ' on' : ''),
+      style: `background:${hex};color:${hex}`,
+      title: name,
+      onclick: () => pickColor(hex),
+    }, h('span', {}, name))),
+    h('label', { class: 'sw custom', title: 'Colore personalizzato' }, custom),
+  );
+}
+
+// ---------- LIVE: intensità ----------
+const fDim = fader({ label: 'Dimmer fari selezionati', value: 100, fmt: pct, oninput: (v) => forSel((f) => (f.dim = v / 100)) });
+const fStrobe = fader({ label: 'Strobo', value: 0, fmt: (v) => (v ? pct(v) : 'spento'), oninput: (v) => forSel((f) => (f.strobe = v / 100)) });
+const fMaster = fader({ label: 'Master (tutte)', value: engine.master * 100, fmt: pct, oninput: (v) => { engine.master = v / 100; persist(); } });
+$('#levels').replaceChildren(fDim, fStrobe, fMaster);
+
+// ---------- LIVE: XY pad ----------
+const xy = $('#xy');
+// solo le teste mobili hanno un punto nel pad
+const pts = cfg.patch.map((p, i) => {
+  if (!isHead(i)) return null;
+  const d = h('div', { class: 'pt' }, String(i + 1));
+  xy.append(d);
+  return d;
+});
+const selHeads = () => sel().filter(isHead);
+function forSelHeads(fn) {
+  engine.trans = null;
+  selHeads().forEach((i, k) => fn(engine.fx[i], k, selHeads().length));
+  activeScene = -1;
+  persist();
+}
+function xyFromEvent(e) {
+  const r = xy.getBoundingClientRect();
+  return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height))];
+}
+let xyDrag = null;
+xy.addEventListener('pointerdown', (e) => {
+  if (!selHeads().length) return toast('Seleziona almeno una testa mobile');
+  xy.setPointerCapture(e.pointerId);
+  const [x, y] = xyFromEvent(e);
+  // trascinamento relativo: le teste mantengono la loro distanza reciproca
+  xyDrag = { x, y, start: selHeads().map((i) => [i, engine.fx[i].pan, engine.fx[i].tilt]) };
+  if (xyDrag.start.length === 1) forSelHeads((f) => { f.pan = x; f.tilt = y; });
+});
+xy.addEventListener('pointermove', (e) => {
+  if (!xyDrag) return;
+  const [x, y] = xyFromEvent(e);
+  if (xyDrag.start.length === 1) forSelHeads((f) => { f.pan = x; f.tilt = y; });
+  else {
+    const dx = x - xyDrag.x, dy = y - xyDrag.y;
+    engine.trans = null;
+    for (const [i, p, t] of xyDrag.start) {
+      engine.fx[i].pan = Math.max(0, Math.min(1, p + dx));
+      engine.fx[i].tilt = Math.max(0, Math.min(1, t + dy));
+    }
+    persist();
+  }
+});
+const endDrag = () => (xyDrag = null);
+xy.addEventListener('pointerup', endDrag);
+xy.addEventListener('pointercancel', endDrag);
+
+const POS = [
+  ['Centro', (f) => { f.pan = 0.5; f.tilt = 0.5; }],
+  ['Ventaglio', (f, k, n) => { f.pan = 0.5 + (k / Math.max(1, n - 1) - 0.5) * 0.25; f.tilt = 0.62; }],
+  ['Incrociate', (f, k, n) => { f.pan = 0.5 - (k / Math.max(1, n - 1) - 0.5) * 0.25; f.tilt = 0.62; }],
+  ['Avanti', (f) => { f.pan = 0.5; f.tilt = 0.7; }],
+  ['Indietro', (f) => { f.pan = 0.5; f.tilt = 0.3; }],
+];
+$('#posPresets').replaceChildren(...POS.map(([l, fn]) => h('button', { class: 'btn', onclick: () => forSelHeads(fn) }, l)));
+
+// ---------- LIVE: effetti ----------
+const RATES = [[0.25, '÷4'], [0.5, '÷2'], [1, '×1'], [2, '×2'], [4, '×4']];
+function setMoveFx(t) { engine.move.type = t; activeScene = -1; drawMoveFx(); persist(); }
+function setColorFx(t) { engine.color.type = t; activeScene = -1; drawColorFx(); persist(); }
+function drawMoveFx() {
+  $('#moveFx').replaceChildren(...MOVE_FX.map(([v, l]) =>
+    h('button', { class: 'fx' + (engine.move.type === v ? ' on' : ''), onclick: () => setMoveFx(v) }, l)));
+}
+function drawColorFx() {
+  $('#colorFx').replaceChildren(...COLOR_FX.map(([v, l]) =>
+    h('button', { class: 'fx' + (engine.color.type === v ? ' on' : ''), onclick: () => setColorFx(v) }, l)));
+}
+function toggle(label, get, set) {
+  const i = h('input', { type: 'checkbox' });
+  i.checked = get();
+  i.addEventListener('change', () => { set(i.checked); persist(); });
+  return h('label', { class: 'toggle' }, i, label);
+}
+function drawEffectCtl() {
+  $('#moveCtl').replaceChildren(
+    fader({ label: 'Ampiezza', value: Math.round(engine.move.size * 100), fmt: pct, oninput: (v) => { engine.move.size = v / 100; persist(); } }),
+    h('div', { class: 'ctlrow' }, 'Velocità', seg(RATES, engine.move.rate, (v) => { engine.move.rate = v; persist(); }),
+      toggle('Sfasate', () => engine.move.spread, (v) => (engine.move.spread = v))),
+  );
+  $('#colorCtl').replaceChildren(
+    h('div', { class: 'ctlrow' }, 'Velocità', seg(RATES, engine.color.rate, (v) => { engine.color.rate = v; persist(); }),
+      toggle('Sfasati', () => engine.color.spread, (v) => (engine.color.spread = v))),
+  );
+}
+
+// aggiorna i controlli Live in base alla selezione / scena richiamata
+function syncLive() {
+  const f = engine.fx[sel()[0]];
+  if (f) { fDim.set(Math.round(f.dim * 100)); fStrobe.set(Math.round(f.strobe * 100)); }
+  fMaster.set(Math.round(engine.master * 100));
+  drawSwatches();
+  drawMoveFx();
+  drawColorFx();
+  drawEffectCtl();
+}
+
+// ---------- SCENE ----------
+let editScenes = false;
+function sceneColors(s) {
+  return s.fx.map((f) => rgbToHex(f.r * f.dim, f.g * f.dim, f.b * f.dim));
+}
+function recall(i) {
+  const s = cfg.scenes[i];
+  if (!s) return;
+  engine.apply(s.snap, cfg.fade);
+  activeScene = i;
+  lastScene = i;
+  syncLive();
+  drawScenes();
+  persist();
+}
+// sovrascrive la scena con le luci come sono adesso (nome e gruppo restano)
+function updateScene(i) {
+  const s = cfg.scenes[i];
+  if (!s || !confirm(`Sostituire "${s.name}" con le luci come sono adesso?`)) return;
+  s.snap = engine.snapshot();
+  activeScene = i;
+  persist();
+  drawScenes();
+  toast(`Scena "${s.name}" aggiornata`);
+}
+function drawUpdateBtn() {
+  const b = $('#updateScene');
+  const s = cfg.scenes[lastScene];
+  b.hidden = !s;
+  if (s) b.textContent = `⟳ Aggiorna "${s.name}"`;
+}
+function drawScenes() {
+  drawUpdateBtn();
+  const list = $('#scenes');
+  if (!cfg.scenes.length) {
+    list.replaceChildren(h('div', { class: 'empty' }, 'Nessuna scena salvata. Prepara le luci nella pagina Live e premi "Salva scena attuale".'));
+    return;
+  }
+  const btn = (s, i) => {
+    const cols = sceneColors(s.snap);
+    const fxName = [MOVE_FX.find((m) => m[0] === s.snap.move.type)?.[1], COLOR_FX.find((c) => c[0] === s.snap.color.type)?.[1]]
+      .filter((x) => x && x !== 'Fermo' && x !== 'Fisso').join(' · ');
+    return h('button', {
+      class: 'scene' + (i === activeScene ? ' on' : ''),
+      onclick: () => {
+        if (editScenes) {
+          const name = prompt('Nome della scena', s.name);
+          if (name) { s.name = name; persist(); drawScenes(); }
+        } else recall(i);
+      },
+    },
+    s.name,
+    h('small', {}, fxName || 'statica'),
+    h('div', { class: 'bar', style: `background:linear-gradient(90deg,${cols.join(',')})` }),
+    editScenes && h('button', {
+      class: 'del',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (confirm(`Eliminare la scena "${s.name}"?`)) {
+          cfg.scenes.splice(i, 1);
+          activeScene = lastScene = -1;
+          persist();
+          drawScenes();
+        }
+      },
+    }, '✕'),
+    editScenes && h('button', {
+      class: 'upd', title: 'Sostituisci con le luci attuali',
+      onclick: (e) => { e.stopPropagation(); updateScene(i); },
+    }, '⟳'));
+  };
+  const known = GROUPS.map(([g]) => g);
+  list.replaceChildren(...GROUPS.flatMap(([g, label]) => {
+    const items = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => (known.includes(s.group) ? s.group : 'mie') === g);
+    if (!items.length) return [];
+    return [h('div', { class: 'scene-group' }, label, h('small', {}, String(items.length))), ...items.map(([s, i]) => btn(s, i))];
+  }));
+}
+$('#saveScene').onclick = () => {
+  const name = prompt('Nome della scena', `Scena ${cfg.scenes.length + 1}`);
+  if (!name) return;
+  cfg.scenes.push({ name, group: 'mie', snap: engine.snapshot() });
+  activeScene = lastScene = cfg.scenes.length - 1;
+  persist();
+  drawScenes();
+  toast(`Scena "${name}" salvata`);
+};
+$('#updateScene').onclick = () => updateScene(lastScene);
+$('#editScenes').onclick = () => {
+  editScenes = !editScenes;
+  $('#editScenes').textContent = editScenes ? 'Fine' : 'Modifica';
+  $('#editScenes').classList.toggle('on', editScenes);
+  drawScenes();
+};
+$('#fadeCtl').replaceChildren(fader({
+  label: 'Dissolvenza tra le scene', min: 0, max: 10, step: 0.1, value: cfg.fade,
+  fmt: (v) => (v ? v.toFixed(1) + ' s' : 'istantaneo'), oninput: (v) => { cfg.fade = v; persist(); },
+}));
+$('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia scena ogni',
+  seg([[1, '1'], [2, '2'], [4, '4'], [8, '8'], [16, '16'], [32, '32']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti'));
+$('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene da usare',
+  seg([['all', 'Tutte'], ...GROUPS], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
+const seqList = () => cfg.scenes.map((s, i) => [s, i]).filter(([s]) => cfg.seqGroup === 'all' || s.group === cfg.seqGroup).map(([, i]) => i);
+$('#seqToggle').onclick = () => {
+  if (!seq.on && seqList().length < 2) return toast('Servono almeno 2 scene in questo gruppo');
+  seq.on = !seq.on;
+  seq.last = -1;
+  $('#seqToggle').textContent = seq.on ? '■ Ferma sequenza' : '▶ Avvia sequenza';
+  $('#seqToggle').classList.toggle('on', seq.on);
+};
+
+// ---------- TEST CANALI ----------
+let testFx = 0;
+function drawTest() {
+  $('#testSel').replaceChildren(...cfg.patch.map((p, i) =>
+    h('button', { class: 'chip' + (i === testFx ? ' on' : ''), onclick: () => { testFx = i; drawTest(); } }, `${p.name} (${p.address})`)));
+  const base = cfg.patch[testFx].address;
+  $('#testFaders').replaceChildren(...profileOf(testFx).channels.map((c, k) => {
+    const ch = base + k;
+    const val = h('div', { class: 'val' }, String(overrides.has(ch) ? overrides.get(ch) : universe.get(ch)));
+    const inp = h('input', { type: 'range', min: 0, max: 255, value: overrides.has(ch) ? overrides.get(ch) : universe.get(ch) });
+    const box = h('div', { class: 'vf' + (overrides.has(ch) ? ' active' : '') },
+      h('div', { class: 'ch' }, `CH ${k + 1} · DMX ${ch}`), val, inp, h('div', { class: 'role' }, ROLES[c.role] || c.role));
+    const upd = () => { inp.style.setProperty('--p', (inp.value / 255) * 100 + '%'); val.textContent = inp.value; };
+    upd();
+    inp.addEventListener('input', () => { overrides.set(ch, +inp.value); box.classList.add('active'); upd(); });
+    return box;
+  }));
+}
+$('#testRelease').onclick = () => { overrides.clear(); drawTest(); toast('Controllo restituito alla pagina Live'); };
+$('#resetHeads').onclick = () => {
+  const chans = [];
+  cfg.patch.forEach((p, i) => profileOf(i).channels.forEach((c, k) => { if (c.role === 'reset') chans.push(p.address + k); }));
+  if (!chans.length) return toast('Nessun canale "Reset" nel profilo');
+  chans.forEach((ch) => overrides.set(ch, 255));
+  toast('Reset in corso… (5 secondi)');
+  setTimeout(() => { chans.forEach((ch) => overrides.delete(ch)); if ($('#tab-test').classList.contains('on')) drawTest(); }, 5000);
+};
+
+// ---------- IMPOSTAZIONI: uscita ----------
+function updatePill() {
+  const pill = $('#outPill');
+  pill.classList.remove('ok', 'bad');
+  if (!output) { $('#outLabel').textContent = 'Simulatore'; }
+  else if (output.error) { pill.classList.add('bad'); $('#outLabel').textContent = 'Errore USB'; }
+  else if (output.running) { pill.classList.add('ok'); $('#outLabel').textContent = `${output.label} · ${output.fps} fps`; }
+  else { $('#outLabel').textContent = 'Disconnesso'; }
+}
+const OUT_CLASS = { serial: WebSerialOutput, usb: WebUsbFtdiOutput };
+// device: cavo già autorizzato (riconnessione automatica); senza, il browser chiede quale cavo usare
+async function useOutput(kind, device = null) {
+  if (output) { await output.disconnect(); output = null; }
+  releaseWake();
+  if (kind === 'sim') { cfg.output = 'sim'; persist(); drawOuts(); updatePill(); return; }
+  const o = new OUT_CLASS[kind](universe);
+  o.onchange = () => {
+    updatePill();
+    if (o.error) { toast('Errore: ' + o.error); drawOuts(); }
+  };
+  try {
+    await o.connect(device);
+    output = o;
+    cfg.output = kind;
+    persist();
+    requestWake();
+    toast('Cavo DMX collegato ✓');
+  } catch (e) {
+    if (e.name !== 'NotFoundError') toast('Connessione non riuscita: ' + (e.message || e));
+  }
+  drawOuts();
+  updatePill();
+}
+// All'avvio (e quando si inserisce il cavo) ricollega da solo il cavo usato l'ultima volta.
+let autoBusy = false;
+async function autoConnect() {
+  const kind = cfg.output;
+  const C = OUT_CLASS[kind];
+  if (!C || !C.supported() || autoBusy || (output?.running && !output.error)) return;
+  autoBusy = true;
+  try {
+    const dev = await C.known();
+    if (dev) await useOutput(kind, dev);
+  } catch {}
+  autoBusy = false;
+}
+navigator.usb?.addEventListener('connect', () => setTimeout(autoConnect, 500));
+navigator.serial?.addEventListener('connect', () => setTimeout(autoConnect, 500));
+navigator.usb?.addEventListener('disconnect', () => { if (output instanceof WebUsbFtdiOutput) { output.running = false; output.error = 'cavo scollegato'; updatePill(); } });
+function drawOuts() {
+  const cur = !output ? 'sim' : output instanceof WebSerialOutput ? 'serial' : 'usb';
+  const opts = [
+    ['sim', 'Simulatore', 'Solo anteprima sullo schermo, nessun cavo.', true],
+    ['serial', 'USB · Computer', 'Windows o Mac, con Chrome o Edge.', WebSerialOutput.supported()],
+    ['usb', 'USB · Tablet Android', 'Cavo USB‑C collegato al tablet, con Chrome.', WebUsbFtdiOutput.supported()],
+  ];
+  $('#outs').replaceChildren(...opts.map(([k, t, d, ok]) =>
+    h('button', { class: 'out' + (k === cur ? ' on' : ''), disabled: !ok, onclick: () => useOutput(k) },
+      h('b', {}, t), h('small', {}, ok ? d : 'Non disponibile in questo browser'))));
+  $('#outHint').textContent = WebSerialOutput.supported() || WebUsbFtdiOutput.supported()
+    ? 'Collega il cavo, poi tocca il tipo di uscita e scegli il cavo (FT232R / DSD TECH) dalla finestra che compare.'
+    : 'Questo browser non può usare il cavo USB: apri la pagina con Google Chrome o Microsoft Edge.';
+}
+$('#outPill').onclick = () => document.querySelector('.tabs button[data-tab=setup]').click();
+
+let wake = null;
+async function requestWake() { try { wake = await navigator.wakeLock?.request('screen'); } catch {} }
+function releaseWake() { try { wake?.release(); } catch {} wake = null; }
+document.addEventListener('visibilitychange', () => { if (output?.running && document.visibilityState === 'visible') requestWake(); });
+
+// ---------- IMPOSTAZIONI: patch e profilo ----------
+const chCount = (i) => profileOf(i).channels.length;
+function drawPatch() {
+  $('#patch').replaceChildren(h('table', { class: 'tbl' },
+    h('tr', {}, h('th', {}, 'Nome'), h('th', {}, 'Tipo'), h('th', {}, 'Indirizzo'), h('th', {}, 'Canali'), h('th', {}, 'Inverti pan'), h('th', {}, 'Inverti tilt')),
+    ...cfg.patch.map((p, i) => {
+      const used = chCount(i);
+      const name = h('input', { type: 'text', value: p.name });
+      name.addEventListener('change', () => { p.name = name.value || p.name; persist(); drawSel(); drawTest(); });
+      const addr = h('input', { type: 'number', min: 1, max: 512 - used + 1, value: p.address });
+      addr.addEventListener('change', () => { p.address = Math.max(1, Math.min(512 - used + 1, +addr.value || 1)); persist(); drawPatch(); checkOverlap(); });
+      let ip = '', it = '';
+      if (isHead(i)) {
+        ip = h('input', { type: 'checkbox' }); ip.checked = p.invertPan;
+        ip.addEventListener('change', () => { p.invertPan = ip.checked; persist(); });
+        it = h('input', { type: 'checkbox' }); it.checked = p.invertTilt;
+        it.addEventListener('change', () => { p.invertTilt = it.checked; persist(); });
+      }
+      return h('tr', {}, h('td', {}, name), h('td', {}, TYPES[p.type]?.label || p.type), h('td', {}, addr),
+        h('td', {}, `${p.address}–${p.address + used - 1}`), h('td', {}, ip), h('td', {}, it));
+    })));
+}
+function checkOverlap() {
+  const s = cfg.patch.map((p, i) => [p, chCount(i)]).sort((a, b) => a[0].address - b[0].address);
+  for (let i = 1; i < s.length; i++)
+    if (s[i][0].address < s[i - 1][0].address + s[i - 1][1]) return toast(`Attenzione: ${s[i - 1][0].name} e ${s[i][0].name} si sovrappongono`);
+}
+function drawProfile() {
+  $('#profileName').textContent = 'cosa fa ogni canale';
+  const types = Object.keys(TYPES).filter((t) => cfg.patch.some((p) => p.type === t));
+  $('#profile').replaceChildren(...types.map((type) => {
+    const prof = cfg.profiles[type];
+    const changed = () => { persist(); drawProfile(); drawPatch(); checkOverlap(); if ($('#tab-test').classList.contains('on')) drawTest(); };
+    const rows = prof.channels.map((c, k) => {
+      const s = h('select', {}, ...Object.entries(ROLES).map(([v, l]) => h('option', { value: v, selected: v === c.role }, l)));
+      s.addEventListener('change', () => { c.role = s.value; persist(); });
+      const d = h('input', { type: 'number', min: 0, max: 255, value: c.def });
+      d.addEventListener('change', () => { c.def = Math.max(0, Math.min(255, +d.value || 0)); persist(); });
+      const del = h('button', { class: 'btn sm', title: 'Togli canale', onclick: () => { if (prof.channels.length > 1) { prof.channels.splice(k, 1); changed(); } } }, '−');
+      return h('tr', {}, h('td', {}, String(k + 1)), h('td', {}, s), h('td', {}, d), h('td', {}, del));
+    });
+    const add = h('button', { class: 'btn', onclick: () => { prof.channels.push({ role: 'none', def: 0 }); changed(); } }, '+ Aggiungi canale');
+    return h('div', { class: 'prof' },
+      h('h4', {}, `${TYPES[type].plural} · ${prof.name} · ${prof.channels.length} canali`),
+      h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'CH'), h('th', {}, 'Funzione'), h('th', {}, 'Valore di riposo'), h('th', {}, '')), ...rows),
+      add);
+  }));
+}
+
+// ---------- IMPOSTAZIONI: centro pista (calibrazione teste) ----------
+let calib = null; // null | indice testa | 'all'
+function drawCalib() {
+  const heads = cfg.patch.map((p, i) => i).filter(isHead);
+  const target = typeof calib === 'number' ? [calib] : calib === 'all' ? heads : [];
+  const nudge = (dx, dy) => {
+    for (const i of target) {
+      const p = cfg.patch[i];
+      p.panOff = Math.max(-0.5, Math.min(0.5, (p.panOff || 0) + dx));
+      p.tiltOff = Math.max(-0.5, Math.min(0.5, (p.tiltOff || 0) + dy));
+    }
+    persist();
+    drawCalibInfo();
+  };
+  // pad a dito: si trascina in modo relativo (il punto non salta dove tocchi); "Passo fine" = 5 volte più lento
+  const pad = h('div', { class: 'xy calib-xy' + (target.length ? '' : ' off') }, h('div', { class: 'xy-cross' }));
+  calibDots = heads.map((i) => {
+    const d = h('div', { class: 'pt' + (target.includes(i) ? '' : ' dim') }, String(heads.indexOf(i) + 1));
+    pad.append(d);
+    return [i, d];
+  });
+  let pd = null;
+  pad.addEventListener('pointerdown', (e) => {
+    if (!target.length) return toast('Scegli prima una testa');
+    pad.setPointerCapture(e.pointerId);
+    pd = { x: e.clientX, y: e.clientY, start: target.map((i) => [i, cfg.patch[i].panOff || 0, cfg.patch[i].tiltOff || 0]) };
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (!pd) return;
+    const r = pad.getBoundingClientRect();
+    const k = fine ? 0.2 : 1;
+    const dx = ((e.clientX - pd.x) / r.width) * k, dy = (-(e.clientY - pd.y) / r.height) * k;
+    for (const [i, p0, t0] of pd.start) {
+      cfg.patch[i].panOff = Math.max(-0.5, Math.min(0.5, p0 + dx));
+      cfg.patch[i].tiltOff = Math.max(-0.5, Math.min(0.5, t0 + dy));
+    }
+    drawCalibInfo();
+  });
+  ['pointerup', 'pointercancel'].forEach((ev) => pad.addEventListener(ev, () => { if (pd) { pd = null; persist(); } }));
+  // tenendo premuto la freccia, continua a spostare
+  const arrow = (label, dx, dy) => {
+    const b = h('button', { class: 'btn arrow', disabled: !target.length }, label);
+    let timer = null;
+    const stop = () => { clearTimeout(timer); timer = null; };
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const step = () => { nudge(dx, dy); timer = setTimeout(step, timer ? 60 : 400); };
+      step();
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, stop));
+    return b;
+  };
+  const fine = $('#calib')?.dataset.fine === '1';
+  const st = fine ? 0.002 : 0.01;
+  $('#calib').replaceChildren(
+    h('div', { class: 'chips' },
+      ...heads.map((i) => h('button', { class: 'chip' + (calib === i ? ' on' : ''), onclick: () => { calib = calib === i ? null : i; drawCalib(); } }, cfg.patch[i].name)),
+      h('button', { class: 'chip' + (calib === 'all' ? ' on' : ''), onclick: () => { calib = calib === 'all' ? null : 'all'; drawCalib(); } }, 'Tutte')),
+    h('div', { class: 'calib-wrap' }, pad, h('div', { class: 'calib-pad' },
+      h('span'), arrow('▲', 0, st), h('span'),
+      arrow('◀', -st, 0), h('div', { class: 'calib-info', id: 'calibInfo' }), arrow('▶', st, 0),
+      h('span'), arrow('▼', 0, -st), h('span'))),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn' + (fine ? ' on' : ''), onclick: () => { $('#calib').dataset.fine = fine ? '0' : '1'; drawCalib(); } }, fine ? 'Passo fine ✓' : 'Passo fine'),
+      h('button', { class: 'btn', disabled: !target.length, onclick: () => {
+        target.forEach((i) => { cfg.patch[i].panOff = 0; cfg.patch[i].tiltOff = 0; }); persist(); drawCalibInfo();
+      } }, 'Azzera'),
+      h('button', { class: 'btn primary', disabled: calib === null, onclick: () => { calib = null; drawCalib(); toast('Centro salvato'); } }, 'Fatto')));
+  drawCalibInfo();
+}
+let calibDots = [];
+function drawCalibInfo() {
+  // punti nel pad: centro del pad = nessuno spostamento
+  for (const [i, d] of calibDots) {
+    const p = cfg.patch[i];
+    d.style.left = (0.5 + (p.panOff || 0)) * 100 + '%';
+    d.style.top = (0.5 - (p.tiltOff || 0)) * 100 + '%';
+    d.style.background = '#ffffff';
+  }
+  const el = $('#calibInfo');
+  if (!el) return;
+  if (calib === null) { el.textContent = 'scegli una testa'; return; }
+  if (calib === 'all') { el.textContent = 'tutte insieme'; return; }
+  const p = cfg.patch[calib];
+  const f = (v) => (v >= 0 ? '+' : '') + ((v || 0) * 100).toFixed(1);
+  el.textContent = `pan ${f(p.panOff)} · tilt ${f(p.tiltOff)}`;
+}
+// in calibrazione: la testa scelta bianca al centro, le altre teste spente, PAR abbassati
+function calibOut(out) {
+  if (calib === null) return out;
+  return out.map((o, i) => {
+    if (!isHead(i)) return { ...o, dim: o.dim * 0.25 };
+    if (calib === 'all' || calib === i) return { ...o, pan: 0.5, tilt: 0.5, dim: 1, strobe: 0, r: 1, g: 1, b: 1 };
+    return { ...o, dim: 0 };
+  });
+}
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.tab !== 'setup' && calib !== null) { calib = null; drawCalib(); }
+}));
+
+// ---------- backup ----------
+$('#exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify({ ...cfg, bpm: engine.bpm }, null, 2)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'luci-dmx-config.json' });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#importFile').addEventListener('change', async (e) => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!data.patch || !(data.profiles || data.profile)) throw new Error('file non valido');
+    store.save(data);
+    location.reload();
+  } catch (err) { toast('Importazione fallita: ' + err.message); }
+});
+$('#resetAll').onclick = () => {
+  if (!confirm('Ripristinare indirizzi, profilo canali e cancellare tutte le scene?')) return;
+  store.save({});
+  location.reload();
+};
+
+// ---------- ciclo principale ----------
+const stage = new Stage($('#stage'), {
+  // tocco su un faro nel disegno: lo seleziona
+  onPick: (i) => { selected = new Set([i]); drawSel(); syncLive(); },
+  onMove: (i, x, y) => { cfg.patch[i].x = x; cfg.patch[i].y = y; },
+  onMoveEnd: () => persist(),
+});
+function setLayoutEdit(on) {
+  stage.editing = on;
+  $('#stage').style.touchAction = on ? 'none' : '';
+  $('#layoutBtn').textContent = on ? '✓ Fatto' : '✥ Sposta fari';
+  $('#layoutBtn').classList.toggle('on', on);
+  $('#layoutReset').hidden = !on;
+  if (on) toast('Trascina i fari dove sono davvero: in alto = appesi, in basso = a terra');
+}
+$('#layoutBtn').onclick = () => setLayoutEdit(!stage.editing);
+$('#layoutReset').onclick = () => {
+  cfg.patch.forEach((p) => { delete p.x; delete p.y; });
+  defaultLayout(cfg.patch);
+  persist();
+};
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+
+  if (seq.on) {
+    const step = Math.floor(engine.phase / cfg.seqBeats);
+    const list = seqList();
+    if (step !== seq.last && list.length) {
+      seq.last = step;
+      seq.idx = list[(list.indexOf(activeScene) + 1) % list.length];
+      recall(seq.idx);
+    }
+  }
+
+  const out = bumpOut(calibOut(engine.tick(dt)));
+  renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
+  // trasmetti solo fino all'ultimo canale usato (+ quelli toccati in Test canali)
+  universe.size = Math.max(...cfg.patch.map((p, i) => p.address + chCount(i) - 1), ...overrides.keys());
+  stage.draw(out, cfg.patch, now / 1000, selected);
+
+  // punti nel pad XY
+  engine.fx.forEach((f, i) => {
+    const p = pts[i];
+    if (!p) return;
+    p.style.left = f.pan * 100 + '%';
+    p.style.top = (1 - f.tilt) * 100 + '%';
+    p.style.background = rgbToHex(f.r, f.g, f.b);
+    p.classList.toggle('dim', !selected.has(i));
+  });
+  requestAnimationFrame(frame);
+}
+
+drawSel();
+syncLive();
+drawScenes();
+drawOuts();
+drawPatch();
+drawProfile();
+drawCalib();
+updatePill();
+autoConnect();
+setLocked(cfg.locked);
+requestAnimationFrame(frame);
+
+// file salvati nel tablet: l'app si apre anche senza Wi‑Fi e senza Mac
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -1,0 +1,31 @@
+// Fa funzionare l'app anche senza Wi‑Fi e senza Mac: tutti i file restano salvati nel tablet.
+// Quando il Mac è raggiungibile prende la versione nuova; altrimenti usa quella salvata.
+const CACHE = 'luci-dmx';
+const FILES = ['./', 'index.html', 'styles.css', 'manifest.json', 'icon.svg',
+  'js/app.js', 'js/dmx.js', 'js/engine.js', 'js/fixtures.js', 'js/presets.js', 'js/viz.js', 'js/beat.js'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      // il Mac risponde in pochi ms; se non c'è (niente Wi‑Fi) non aspettiamo più di 1,5 s
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 1500);
+      const res = await fetch(req, { signal: ctl.signal, cache: 'no-store' });
+      clearTimeout(timer);
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    } catch {
+      return (await cache.match(req, { ignoreSearch: true })) ||
+        (req.mode === 'navigate' && (await cache.match('index.html'))) ||
+        Response.error();
+    }
+  })());
+});

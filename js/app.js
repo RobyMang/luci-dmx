@@ -174,7 +174,10 @@ function bumpOut(out) {
   const bump = bumpsDown.length ? bumpsDown[bumpsDown.length - 1].split(':')[1] : showBump;
   if (!bump) return out;
   if (bump === 'flash') return out.map((o) => ({ ...o, dim: 1, strobe: 0, r: 1, g: 1, b: 1 }));
-  if (bump === 'strobe') return out.map((o) => ({ ...o, dim: 1, strobe: 0.85, r: 1, g: 1, b: 1 }));
+  // strobo con i colori della scena in corso (se un faro è nero, lampeggia bianco)
+  if (bump === 'strobe') return out.map((o) => (Math.max(o.r, o.g, o.b) < 0.05
+    ? { ...o, dim: 1, strobe: 0.85, r: 1, g: 1, b: 1 }
+    : { ...o, dim: 1, strobe: 0.85 }));
   return out.map((o) => ({ ...o, dim: 0 }));
 }
 

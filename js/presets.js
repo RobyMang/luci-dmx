@@ -1,7 +1,7 @@
 // Scene pronte, divise in gruppi. Si adattano alla patch (quante teste e quanti PAR ci sono).
 import { hexToRgb, hsv } from './engine.js';
 
-export const PRESETS_REV = 3;
+export const PRESETS_REV = 4;
 export const GROUPS = [
   ['natale', 'Natale'],
   ['colori', 'Colori'],
@@ -12,6 +12,7 @@ export const GROUPS = [
   ['lenti', 'Balli lenti'],
   ['liscio', 'Liscio'],
   ['momenti', 'Momenti della festa'],
+  ['quiz', 'Quiz (Il Cervellone)'],
   ['mie', 'Le mie scene'],
 ];
 
@@ -201,5 +202,23 @@ export function buildPresets(patch) {
       move: { type: 'circle', size: 0.6, rate: 1 }, color: { type: 'rainbow', rate: 2 } }),
     s('Fine serata', 'momenti', () => [C.azzurro, 0.3], { color: { type: 'breathe', rate: 0.25 } }),
     s('Luce di servizio', 'momenti', one(C.bianco), { pos: () => [0.5, 0.75] }),
+
+    // --- Quiz (Il Cervellone): luci basse e lontane dallo schermo quando c'è da leggere ---
+    s('Quiz · attesa', 'quiz', ({ head }) => [head ? C.viola : C.blu, 0.45], {
+      move: { type: 'random', size: 0.25, rate: 0.25 }, color: { type: 'breathe', rate: 0.25 } }),
+    s('Quiz · manche', 'quiz', cycle(C.magenta, C.ciano, C.ambra), {
+      move: { type: 'circle', size: 0.6, rate: 1 }, color: { type: 'rainbow', rate: 1 } }),
+    s('Quiz · domanda', 'quiz', ({ head }) => [head ? C.azzurro : C.viola, head ? 0.35 : 0.3], {
+      pos: (side) => [0.5 + side * 0.3, 0.72] }),
+    s('Quiz · prenotazione', 'quiz', ({ head }) => [head ? C.bianco : C.rosso, head ? 0.6 : 0.35], {
+      pos: () => [0.5, 0.72], color: { type: 'breathe', rate: 1, spread: false } }),
+    s('Quiz · risposta', 'quiz', ({ head }) => [head ? C.caldo : C.ambra, 0.55], {
+      pos: (side) => [0.5 + side * 0.3, 0.72] }),
+    s('Quiz · classifica', 'quiz', cycle(C.ambra, C.blu), {
+      move: { type: 'fan', size: 0.5, rate: 0.5 }, color: { type: 'alternate', rate: 1 } }),
+    s('Quiz · rullo di tamburi', 'quiz', one(C.rosso), {
+      move: { type: 'random', size: 0.4, rate: 2 }, color: { type: 'chase', rate: 4 } }),
+    s('Quiz · vincitore', 'quiz', cycle(C.ambra, C.magenta, C.ciano, C.verde), {
+      move: { type: 'circle', size: 0.7, rate: 1 }, color: { type: 'rainbow', rate: 2 } }),
   ];
 }

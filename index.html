@@ -37,6 +37,7 @@
   <nav class="tabs">
     <button data-tab="live" class="on">Live</button>
     <button data-tab="scene">Scene</button>
+    <button data-tab="quiz">🧠 Quiz <i class="qdot" id="quizDot"></i></button>
     <button data-tab="test">Test canali</button>
     <button data-tab="setup">Impostazioni</button>
   </nav>
@@ -104,6 +105,29 @@
           <button class="btn" id="editScenes">Modifica</button>
         </div>
         <div id="fadeCtl"></div>
+      </div>
+    </section>
+
+    <!-- QUIZ: luci sincronizzate con Il Cervellone -->
+    <section id="tab-quiz" class="tab">
+      <div class="card">
+        <h3>Il Cervellone <small>le luci seguono il quiz da sole</small></h3>
+        <div class="quiz-status" id="quizStatus"></div>
+        <div class="row">
+          <button class="btn big" id="quizToggle"></button>
+        </div>
+        <div id="quizLevel"></div>
+        <div id="quizFx"></div>
+      </div>
+      <div class="card">
+        <h3>Momenti del quiz <small>scegli la scena per ogni momento · ▶ per provarla</small></h3>
+        <div class="quiz-map" id="quizMap"></div>
+        <p class="hint">Le scene "Quiz · …" sono pensate per non disturbare il proiettore: durante le domande luci basse e teste verso il pubblico.
+          Se vuoi cambiarle: richiamale, sistemale nella pagina Live e premi "Aggiorna" nella pagina Scene.</p>
+      </div>
+      <div class="card">
+        <h3>Collegamento <small>come aprire le luci insieme al quiz</small></h3>
+        <div id="quizHow"></div>
       </div>
     </section>
 

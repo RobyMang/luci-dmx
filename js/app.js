@@ -5,6 +5,7 @@ import { Stage, defaultLayout } from './viz.js';
 import { BeatDetector } from './beat.js';
 import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
 import { SHOWS, ShowPlayer } from './shows.js';
+import { MOMENTS, momentOf, QuizLink } from './quiz.js';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -42,6 +43,7 @@ const cfg = {
   theme: saved.theme || 'viola',
   bright: saved.bright ?? 1,
   favInit: !!saved.favInit,
+  quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
 };
 
 // scene pronte: aggiunte una volta (quelle già presenti con lo stesso nome non si toccano)
@@ -145,6 +147,7 @@ document.querySelectorAll('.tabs button').forEach((b) =>
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
     if (b.dataset.tab === 'test') drawTest();
     if (b.dataset.tab === 'scene') drawScenes();
+    if (b.dataset.tab === 'quiz') { drawQuizMap(); drawQuizStatus(); }
   }));
 
 // ---------- tasti "tieni premuto" (più dita insieme: vince l'ultimo premuto) ----------
@@ -499,6 +502,7 @@ function drawFavs() {
 function drawScenes() {
   drawUpdateBtn();
   drawFavs();
+  if (typeof drawQuizMap === 'function' && $('#tab-quiz').classList.contains('on')) drawQuizMap();
   const list = $('#scenes');
   if (!cfg.scenes.length) {
     list.replaceChildren(h('div', { class: 'empty' }, 'Nessuna scena salvata. Prepara le luci nella pagina Live e premi "Salva scena attuale".'));
@@ -573,7 +577,7 @@ $('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia ogni',
   seg([[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti',
   toggle('A caso', () => cfg.seqRandom, (v) => (cfg.seqRandom = v))));
 $('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene',
-  seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
+  seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori' && g !== 'quiz')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
 const seqList = () => cfg.scenes.map((s, i) => [s, i])
   .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup)).map(([, i]) => i);
 function seqNext() {
@@ -930,6 +934,153 @@ function drawShows() {
   }, h('i', {}, sh.icon), h('b', {}, sh.name), h('small', {}, player.show === sh ? 'tocca per fermare' : sh.note))));
 }
 
+// ---------- QUIZ: luci sincronizzate con Il Cervellone ----------
+const quiz = new QuizLink();
+let quizMoment = null; // momento attuale del gioco
+let quizFlash = null; // { rgb:[r,g,b], until, strobe } lampo sopra la scena
+let quizBuzzed = null;
+const quizScene = (key) => {
+  const def = MOMENTS.find((m) => m[0] === key)?.[2];
+  return cfg.quiz.map[key] ?? def;
+};
+const hexRgb = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? hexToRgb(c) : [1, 1, 1]);
+function quizFlashFor(rgb, secs, strobe = 0) { quizFlash = { rgb, until: performance.now() / 1000 + secs, strobe }; }
+// applica la scena del momento (solo se "Luci quiz" è acceso, oppure per prova)
+function quizCue(key, force = false) {
+  if (!cfg.quiz.on && !force) return;
+  const name = quizScene(key);
+  const i = cfg.scenes.findIndex((s) => s.name === name);
+  if (i < 0) return;
+  if (seq.on) setSeq(false);
+  stopShow();
+  engine.blackout = false;
+  $('#blackout').classList.remove('on');
+  const f = cfg.fade;
+  cfg.fade = cfg.quiz.fade;
+  recall(i);
+  cfg.fade = f;
+}
+quiz.onState = (st) => {
+  const m = momentOf(st.phase);
+  const changed = m !== quizMoment;
+  quizMoment = m;
+  if (changed && m) quizCue(m);
+  if (cfg.quiz.on) {
+    // prenotazione: lampo col colore della squadra
+    if (typeof st.buzzed === 'number' && st.buzzed !== quizBuzzed && cfg.quiz.buzzFlash)
+      quizFlashFor(hexRgb(st.teams?.[st.buzzed]?.color), 0.9);
+    // risposta svelata: verde se almeno una squadra ha indovinato, rosso se no
+    if (changed && m === 'risposta' && cfg.quiz.answerFlash && st.result) {
+      const res = Object.values(st.result).filter((r) => r && !r.arcade);
+      if (res.length) quizFlashFor(res.some((r) => r.correct) ? [0, 1, 0.15] : [1, 0, 0], 1.4, 0.35);
+    }
+  }
+  quizBuzzed = typeof st.buzzed === 'number' ? st.buzzed : null;
+  drawQuizStatus();
+  drawQuizMap();
+};
+quiz.onStatus = () => drawQuizStatus();
+// sopra la scena: luce più bassa durante le domande, lampi, battito degli ultimi secondi
+function quizOut(out, t) {
+  if (!cfg.quiz.on || quiz.status !== 'ok') { quizFlash = null; return out; }
+  const now = performance.now() / 1000;
+  if (quizFlash && now < quizFlash.until) {
+    const [r, g, b] = quizFlash.rgb;
+    return out.map((o) => ({ ...o, dim: 1, r, g, b, strobe: quizFlash.strobe }));
+  }
+  quizFlash = null;
+  if (quizMoment !== 'domanda' && quizMoment !== 'prenotazione') return out;
+  let res = out.map((o) => ({ ...o, dim: o.dim * cfg.quiz.level }));
+  const rem = quiz.remaining();
+  if (cfg.quiz.tick && rem != null && rem > 0 && rem <= 5) {
+    // battito che accelera: 1 al secondo, poi 2, poi 4 negli ultimi istanti
+    const rate = rem <= 1.5 ? 4 : rem <= 3 ? 2 : 1;
+    if (((5 - rem) * rate) % 1 < 0.18) res = res.map((o, i) => (isHead(i) ? o : { ...o, dim: 1, r: 1, g: 1, b: 1, strobe: 0 }));
+  }
+  return res;
+}
+const PHASE_NAMES = { lobby: 'attesa', intro: 'presentazione manche', ready: 'domanda in arrivo', running: 'domanda in corso',
+  collect: 'raccolta risposte', paused: 'prenotazione', reveal: 'risposta svelata', board: 'classifica', drum: 'rullo di tamburi', final: 'vincitore' };
+function quizBase() {
+  const u = (cfg.quiz.url || '').trim();
+  if (u) return /^https?:\/\//.test(u) ? u : 'http://' + u;
+  return location.pathname.startsWith('/luci') ? location.origin : '';
+}
+function quizConnect() {
+  const base = quizBase();
+  if (base.startsWith('http:') && location.protocol === 'https:') { quiz.close(); drawQuizStatus('mixed'); return; }
+  quiz.connect(base);
+  drawQuizStatus();
+}
+function drawQuizStatus(extra) {
+  const st = quiz.status;
+  $('#quizDot').className = 'qdot' + (st === 'ok' ? (cfg.quiz.on ? ' on' : ' ok') : st === 'off' ? '' : ' bad');
+  const ph = quiz.state?.phase;
+  const msg = extra === 'mixed' ? ['bad', 'Da questo indirizzo internet non si può parlare col Mac: apri le luci dal Cervellone (vedi sotto).']
+    : st === 'ok' ? ['ok', `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
+    : st === 'connecting' ? ['wait', 'Cerco il Cervellone… (è acceso sul Mac?)']
+    : st === 'error' ? ['bad', 'Cervellone non raggiungibile']
+    : ['', 'Non collegato: apri le luci dal Cervellone (vedi "Collegamento").'];
+  $('#quizStatus').className = 'quiz-status ' + msg[0];
+  $('#quizStatus').textContent = msg[1];
+  const tg = $('#quizToggle');
+  tg.textContent = cfg.quiz.on ? '■ Luci quiz ACCESE · tocca per comandare a mano' : '▶ Accendi luci quiz';
+  tg.classList.toggle('on', cfg.quiz.on);
+}
+$('#quizToggle').onclick = () => {
+  cfg.quiz.on = !cfg.quiz.on;
+  persist();
+  drawQuizStatus();
+  if (cfg.quiz.on) {
+    if (quiz.status !== 'ok') toast('Luci quiz accese: partono appena il Cervellone è collegato');
+    quizMoment = momentOf(quiz.state?.phase);
+    if (quizMoment) quizCue(quizMoment);
+  } else toast('Luci quiz spente: comandi tu');
+};
+$('#quizLevel').replaceChildren(fader({
+  label: 'Luminosità durante le domande (per il proiettore)', min: 10, max: 100, value: Math.round(cfg.quiz.level * 100), fmt: pct,
+  oninput: (v) => { cfg.quiz.level = v / 100; persist(); },
+}), fader({
+  label: 'Dissolvenza tra i momenti', min: 0, max: 5, step: 0.1, value: cfg.quiz.fade, fmt: (v) => (v ? v.toFixed(1) + ' s' : 'istantaneo'),
+  oninput: (v) => { cfg.quiz.fade = v; persist(); },
+}));
+$('#quizFx').replaceChildren(h('div', { class: 'ctlrow quiz-fx' },
+  toggle('Lampo col colore della squadra che si prenota', () => cfg.quiz.buzzFlash, (v) => (cfg.quiz.buzzFlash = v)),
+  toggle('Lampo verde / rosso alla risposta', () => cfg.quiz.answerFlash, (v) => (cfg.quiz.answerFlash = v)),
+  toggle('Battito negli ultimi 5 secondi', () => cfg.quiz.tick, (v) => (cfg.quiz.tick = v))));
+function drawQuizMap() {
+  const names = cfg.scenes.map((s) => s.name);
+  $('#quizMap').replaceChildren(...MOMENTS.map(([key, label]) => {
+    const cur = quizScene(key);
+    const sel = h('select', {}, h('option', { value: '' }, '— nessuna (non cambiare) —'),
+      ...names.map((n) => h('option', { value: n, selected: n === cur }, n)));
+    sel.addEventListener('change', () => { cfg.quiz.map[key] = sel.value; persist(); });
+    return h('div', { class: 'qrow' + (key === quizMoment ? ' on' : '') },
+      h('b', {}, label), sel,
+      h('button', { class: 'btn sm', title: 'Prova', onclick: () => quizCue(key, true) }, '▶'));
+  }));
+}
+function drawQuizHow() {
+  const here = location.pathname.startsWith('/luci');
+  const urlIn = h('input', { type: 'text', placeholder: here ? location.host + ' (automatico)' : 'es. 192.168.1.61:3000', value: cfg.quiz.url });
+  urlIn.addEventListener('change', () => { cfg.quiz.url = urlIn.value.trim(); persist(); quizConnect(); });
+  $('#quizHow').replaceChildren(
+    h('div', { class: 'how' },
+      h('div', {}, h('b', {}, '🖥 Cavo DMX sul Mac (consigliato)'),
+        h('ol', {}, h('li', {}, 'Avvia Il Cervellone come sempre.'),
+          h('li', {}, 'Collega il cavo DMX al Mac.'),
+          h('li', {}, 'In Chrome sul Mac apri una nuova finestra su ', h('code', {}, 'localhost:3000/luci/')),
+          h('li', {}, 'Impostazioni → Uscita DMX → "USB · Computer" e scegli il cavo.'),
+          h('li', {}, 'Torna qui e premi "Accendi luci quiz".'))),
+      h('div', {}, h('b', {}, '📱 Cavo DMX sul tablet'),
+        h('ol', {}, h('li', {}, 'Tablet sullo stesso Wi‑Fi del Mac.'),
+          h('li', {}, 'In Chrome sul tablet apri ', h('code', {}, 'chrome://flags'), ', cerca "insecure origins" e aggiungi ', h('code', {}, 'http://IP-DEL-MAC:3000'),
+            ' (l\'indirizzo lo scrive la finestra nera del Cervellone), poi Riavvia.'),
+          h('li', {}, 'Apri ', h('code', {}, 'IP-DEL-MAC:3000/luci/'), ', collega il cavo e premi "Accendi luci quiz".')))),
+    h('p', { class: 'hint' }, 'Le luci aperte da un indirizzo nuovo hanno scene e centratura a parte: usa Esporta / Importa configurazione per portarle.'),
+    h('div', { class: 'ctlrow' }, 'Indirizzo del Cervellone', urlIn));
+}
+
 // ---------- ciclo principale ----------
 const stage = new Stage($('#stage'), {
   // tocco su un faro nel disegno: lo seleziona
@@ -970,7 +1121,7 @@ function frame(now) {
   if (label && cd.textContent !== String(label)) cd.textContent = label;
   cd.classList.toggle('txt', typeof label === 'string' && label.length > 3);
 
-  const out = bumpOut(calibOut(engine.tick(dt)));
+  const out = bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000));
   renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
   // trasmetti solo fino all'ultimo canale usato (+ quelli toccati in Test canali)
   universe.size = Math.max(...cfg.patch.map((p, i) => p.address + chCount(i) - 1), ...overrides.keys());
@@ -997,6 +1148,9 @@ drawProfile();
 drawCalib();
 drawShows();
 micUi();
+drawQuizMap();
+drawQuizHow();
+quizConnect();
 updatePill();
 autoConnect();
 setLocked(cfg.locked);

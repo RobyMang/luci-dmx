@@ -376,3 +376,26 @@ body.locked #cableSim { display: none; }
 .chip { min-height: 44px; }
 .fx { min-height: 52px; }
 .countdown.txt { font-size: min(15vw, 150px); }
+
+/* ---------- quiz (Il Cervellone) ---------- */
+.qdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #3a3a50; margin-left: 4px; vertical-align: middle; font-style: normal; }
+.qdot.ok { background: var(--warn); }
+.qdot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.qdot.bad { background: var(--bad); }
+.quiz-status { padding: 12px 14px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); font-weight: 600; }
+.quiz-status.ok { border-color: var(--ok); color: var(--text); }
+.quiz-status.wait { border-color: var(--warn); }
+.quiz-status.bad { border-color: var(--bad); color: #ffb3bb; }
+#quizLevel { margin-top: 14px; }
+.quiz-fx { flex-direction: column; align-items: flex-start; gap: 12px; }
+.quiz-map { display: grid; gap: 8px; }
+.qrow { display: grid; grid-template-columns: minmax(140px, 1fr) 2fr auto; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); }
+.qrow.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.qrow select, #quizHow input { width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px; }
+#quizHow input { max-width: 280px; }
+.how { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.how > div { background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.how ol { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+.how li { margin: 4px 0; }
+.how code { color: var(--text); background: #0b0b14; padding: 1px 6px; border-radius: 6px; user-select: all; -webkit-user-select: all; }
+@media (max-width: 640px) { .qrow { grid-template-columns: 1fr auto; } .qrow b { grid-column: 1 / -1; } }

@@ -1004,7 +1004,7 @@ const PHASE_NAMES = { lobby: 'attesa', intro: 'presentazione manche', ready: 'do
 function quizBase() {
   const u = (cfg.quiz.url || '').trim();
   if (u) return /^https?:\/\//.test(u) ? u : 'http://' + u;
-  return location.pathname.startsWith('/luci') ? location.origin : '';
+  return /^\/luci(\/|$)/.test(location.pathname) ? location.origin : '';
 }
 function quizConnect() {
   const base = quizBase();

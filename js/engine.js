@@ -50,8 +50,9 @@ function rand(seed) {
 
 export class Engine {
   // moves[i] = true se il faro i è una testa mobile (i PAR ignorano pan/tilt e gli effetti di movimento)
-  constructor(n, moves = Array(n).fill(true)) {
+  constructor(n, moves = Array(n).fill(true), mirror = []) {
     this.n = n;
+    this.mirror = mirror; // mirror[i] = faro da copiare se la scena non ha un valore per i
     this.moves = moves;
     let k = 0;
     this.mi = moves.map((m) => (m ? k++ : -1)); // indice tra le sole teste
@@ -81,7 +82,7 @@ export class Engine {
     this.move = { ...this.move, ...snap.move };
     this.color = { ...this.color, ...snap.color };
     if (typeof snap.master === 'number') this.master = snap.master;
-    const target = this.fx.map((f, i) => ({ ...f, ...(snap.fx?.[i] || {}) }));
+    const target = this.fx.map((f, i) => ({ ...f, ...(snap.fx?.[i] || snap.fx?.[this.mirror[i]] || {}) }));
     if (fade > 0) this.trans = { from: this.fx.map((f) => ({ ...f })), to: target, t: 0, dur: fade };
     else { this.fx = target; this.trans = null; }
   }

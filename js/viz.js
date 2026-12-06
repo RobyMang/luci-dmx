@@ -2,19 +2,27 @@
 // Ogni faro sta dove l'hai messo tu (patch.x / patch.y, da 0 a 1):
 // nella metà alta è "appeso" (luce verso il basso), nella metà bassa è "a terra" (luce verso l'alto).
 import { strobeOff } from './engine.js';
+import { typeOf } from './fixtures.js';
 
 const MX = 28, MT = 26, MB = 40; // margini (px)
 
+// Schema "palco DJ" (fondale al centro, tavolo bianco, casse su treppiedi bianchi), da sinistra a destra:
+// Barra 1 · PAR 1 (dentro il treppiede) · Testa 1 (a terra) · Testa 2 (sul tavolo) · PAR 2-3 (dietro il tavolo, verso il fondale)
+// · Barre 2-3 (davanti al tavolo, ai lati del sub) · Testa 3 (sul tavolo) · Testa 4 (a terra) · PAR 4 · Barra 4.
+const PLAN = {
+  head: [[0.26, 0.92], [0.34, 0.6], [0.66, 0.6], [0.74, 0.92]],
+  par: [[0.16, 0.92], [0.435, 0.72], [0.565, 0.72], [0.84, 0.92]],
+  bar: [[0.04, 0.95], [0.42, 0.97], [0.58, 0.97], [0.96, 0.95]],
+};
 export function defaultLayout(patch) {
-  const heads = patch.filter((p) => p.type !== 'par').length;
-  const pars = patch.length - heads;
-  let kh = 0, kp = 0;
+  const count = {}, seen = {};
+  for (const p of patch) count[typeOf(p)] = (count[typeOf(p)] || 0) + 1;
   for (const p of patch) {
-    const head = p.type !== 'par';
-    const k = head ? kh++ : kp++;
-    const n = head ? heads : pars;
-    if (typeof p.x !== 'number') p.x = (k + 0.5) / n;
-    if (typeof p.y !== 'number') p.y = head ? 0.85 : 0.08;
+    const t = typeOf(p);
+    const k = (seen[t] = (seen[t] ?? -1) + 1);
+    const plan = count[t] === PLAN[t]?.length ? PLAN[t][k] : null;
+    if (typeof p.x !== 'number') p.x = plan ? plan[0] : (k + 0.5) / count[t];
+    if (typeof p.y !== 'number') p.y = plan ? plan[1] : t === 'head' ? 0.85 : t === 'bar' ? 0.95 : 0.08;
   }
 }
 
@@ -98,7 +106,7 @@ export class Stage {
     const col = (o) => `${Math.round(o.r * 255)},${Math.round(o.g * 255)},${Math.round(o.b * 255)}`;
     const items = patch.map((p, i) => {
       const [x, y] = this.px(p);
-      return { i, p, x, y, hung: isHung(p), head: p.type !== 'par', o: out[i] };
+      return { i, p, x, y, hung: isHung(p), head: typeOf(p) === 'head', bar: typeOf(p) === 'bar', o: out[i] };
     });
     this.hits = items;
 
@@ -153,14 +161,15 @@ export class Stage {
       const dir = it.hung ? 1 : -1;
       const end = it.hung ? floorY + 6 : 0;
       const L = Math.max(20, Math.abs(end - it.y));
-      const half = Math.max(50, Math.min(160, L * 0.45));
+      const half = Math.max(50, Math.min(160, L * 0.45)) * (it.bar ? 1.35 : 1);
+      const w0 = it.bar ? 30 : 9; // la barra è larga: la luce parte da tutta la sua lunghezza
       const g = ctx.createLinearGradient(0, it.y, 0, it.y + dir * L);
       g.addColorStop(0, `rgba(${c},${0.38 * I})`);
       g.addColorStop(1, `rgba(${c},${0.06 * I})`);
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(it.x - 9, it.y);
-      ctx.lineTo(it.x + 9, it.y);
+      ctx.moveTo(it.x - w0, it.y);
+      ctx.lineTo(it.x + w0, it.y);
       ctx.lineTo(it.x + half, it.y + dir * L);
       ctx.lineTo(it.x - half, it.y + dir * L);
       ctx.closePath();
@@ -242,6 +251,15 @@ export class Stage {
         roundRect(ctx, it.x - 17, it.y - 10 + s * 4, 34, 20, 6);
         ctx.fill();
         lens(it.o, it.x, it.y, 11);
+      } else if (it.bar) {
+        roundRect(ctx, it.x - 32, it.hung ? it.y - 10 : it.y - 2, 64, 12, 4);
+        ctx.fill(); ctx.stroke();
+        const I = it.o && Stage.visible(it.o, t) ? it.o.dim : 0;
+        for (let k = 0; k < 8; k++) {
+          const lx = it.x - 26 + k * 7.4;
+          ctx.fillStyle = I > 0.01 ? `rgba(${col(it.o)},${0.3 + 0.7 * I})` : '#0a0a12';
+          ctx.fillRect(lx, it.y + s * 2 - 2, 5, 5);
+        }
       } else {
         roundRect(ctx, it.x - 14, it.hung ? it.y - 14 : it.y - 2, 28, 16, 5);
         ctx.fill(); ctx.stroke();

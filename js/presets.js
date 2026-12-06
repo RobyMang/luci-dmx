@@ -1,5 +1,6 @@
 // Scene pronte, divise in gruppi. Si adattano alla patch (quante teste e quanti PAR ci sono).
 import { hexToRgb, hsv } from './engine.js';
+import { typeOf, mirrorOf } from './fixtures.js';
 
 export const PRESETS_REV = 4;
 export const GROUPS = [
@@ -27,14 +28,17 @@ const FIXED = { type: 'none', rate: 1, spread: true };
 
 // colorOf(info) -> hex | [hex, dim]; info = { i, head, k, n } (k = posizione tra i fari dello stesso tipo)
 function scene(patch, name, group, colorOf, opts = {}) {
-  const heads = patch.filter((p) => p.type !== 'par').length;
-  const pars = patch.length - heads;
+  // le barre copiano i PAR (vedi mirrorOf): qui si calcolano solo teste e PAR
+  const heads = patch.filter((p) => typeOf(p) === 'head').length;
+  const pars = patch.filter((p) => typeOf(p) === 'par').length;
+  const mirror = mirrorOf(patch);
   let kh = 0, kp = 0;
   const fx = patch.map((p, i) => {
-    const head = p.type !== 'par';
+    if (typeOf(p) === 'bar') return null;
+    const head = typeOf(p) === 'head';
     const k = head ? kh++ : kp++;
     const n = head ? heads : pars;
-    let c = colorOf({ i, head, k, n, all: patch.length });
+    let c = colorOf({ i, head, k, n, all: heads + pars });
     let dim = 1;
     if (Array.isArray(c)) [c, dim] = c;
     const [r, g, b] = hexToRgb(c);
@@ -42,6 +46,7 @@ function scene(patch, name, group, colorOf, opts = {}) {
     const pos = opts.pos ? opts.pos(side, k) : [0.5 + side * 0.2, 0.62];
     return { pan: pos[0], tilt: pos[1], dim, strobe: opts.strobe || 0, r, g, b };
   });
+  fx.forEach((f, i) => { if (!f) fx[i] = { ...(fx[mirror[i]] || { pan: 0.5, tilt: 0.5, dim: 1, strobe: 0, r: 1, g: 1, b: 1 }) }; });
   return {
     name, group, preset: true,
     snap: { fx, move: { ...STILL, ...opts.move }, color: { ...FIXED, ...opts.color }, master: 1 },

@@ -1,5 +1,5 @@
 import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES } from './fixtures.js';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, BAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf } from './fixtures.js';
 import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js';
 import { Stage, defaultLayout } from './viz.js';
 import { BeatDetector } from './beat.js';
@@ -23,9 +23,15 @@ if (saved.profile && !saved.profiles) {
 }
 if (saved.profiles?.head && (saved.profiles.head.rev ?? 0) < PROFILE_REV) delete saved.profiles.head;
 if (saved.profiles?.par && (saved.profiles.par.rev ?? 0) < PAR_REV) delete saved.profiles.par;
+if (saved.profiles?.bar && (saved.profiles.bar.rev ?? 0) < BAR_REV) delete saved.profiles.bar;
 // v1: patch con sole teste -> aggiungi i PAR
 if (saved.patch && !saved.patch.some((p) => p.type === 'par')) {
   saved.patch = [...saved.patch.map((p) => ({ type: 'head', ...p })), ...clone(DEFAULT_PATCH.filter((p) => p.type === 'par'))];
+}
+// v5: arrivano le 4 barre LED -> aggiunte in fondo (e i fari tornano nelle posizioni del nuovo schema)
+if (saved.patch && !saved.patch.some((p) => p.type === 'bar')) {
+  saved.patch = [...saved.patch, ...clone(DEFAULT_PATCH.filter((p) => p.type === 'bar'))];
+  saved.patch.forEach((p) => { delete p.x; delete p.y; });
 }
 
 const cfg = {
@@ -65,9 +71,9 @@ if (!cfg.favInit) {
 
 defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
 const N = cfg.patch.length;
-const isHead = (i) => cfg.patch[i].type !== 'par';
+const isHead = (i) => movesOf(cfg.patch[i]);
 const profileOf = (i) => cfg.profiles[cfg.patch[i].type] || cfg.profiles.head;
-const engine = new Engine(N, cfg.patch.map((p, i) => isHead(i)));
+const engine = new Engine(N, cfg.patch.map((p, i) => isHead(i)), mirrorOf(cfg.patch));
 engine.bpm = cfg.bpm;
 if (saved.live) engine.apply(saved.live, 0);
 
@@ -309,7 +315,8 @@ function drawSel() {
   const groups = [
     ['Tutti', all],
     ['Teste', all.filter(isHead)],
-    ['PAR', all.filter((i) => !isHead(i))],
+    ['PAR', all.filter((i) => typeOf(cfg.patch[i]) === 'par')],
+    ['Barre', all.filter((i) => typeOf(cfg.patch[i]) === 'bar')],
     ...cfg.patch.map((p, i) => [p.name, [i]]),
   ].filter(([, ids]) => ids.length);
   const same = (a) => a.length === selected.size && a.every((i) => selected.has(i));

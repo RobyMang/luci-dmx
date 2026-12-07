@@ -2,8 +2,9 @@
 import { hexToRgb, hsv } from './engine.js';
 import { typeOf, mirrorOf } from './fixtures.js';
 
-export const PRESETS_REV = 4;
+export const PRESETS_REV = 5;
 export const GROUPS = [
+  ['hollywood', 'Hollywood (set stampa)'],
   ['natale', 'Natale'],
   ['colori', 'Colori'],
   ['misti', 'Colori misti'],
@@ -46,6 +47,13 @@ function scene(patch, name, group, colorOf, opts = {}) {
     const pos = opts.pos ? opts.pos(side, k) : [0.5 + side * 0.2, 0.62];
     return { pan: pos[0], tilt: pos[1], dim, strobe: opts.strobe || 0, r, g, b };
   });
+  // opts.bars: colore proprio per le barre (hex o [hex, dim]); altrimenti copiano i PAR
+  if (opts.bars) fx.forEach((f, i) => {
+    if (f) return;
+    let [c, dim] = Array.isArray(opts.bars) ? opts.bars : [opts.bars, 1];
+    const [r, g, b] = hexToRgb(c);
+    fx[i] = { pan: 0.5, tilt: 0.5, dim, strobe: 0, r, g, b };
+  });
   fx.forEach((f, i) => { if (!f) fx[i] = { ...(fx[mirror[i]] || { pan: 0.5, tilt: 0.5, dim: 1, strobe: 0, r: 1, g: 1, b: 1 }) }; });
   return {
     name, group, preset: true,
@@ -63,6 +71,22 @@ export function buildPresets(patch) {
   const one = (c) => () => c;
   const oro = '#ffa020', abete = '#00c020';
   return [
+    // --- Hollywood: pensate per il set con la stampa (barre oro, PAR rossi, teste a fascio) ---
+    s('Red carpet', 'hollywood', byType(C.caldo, C.rosso), {
+      bars: oro, pos: (side) => [0.5 + side * 0.35, 0.7] }),
+    s('Notte degli Oscar', 'hollywood', byType(oro, C.rosso), {
+      bars: oro, move: { type: 'fan', size: 0.5, rate: 0.25 }, color: { type: 'breathe', rate: 0.5 } }),
+    s('Prima del film', 'hollywood', byType(C.bianco, C.rosso), {
+      bars: C.ambra, move: { type: 'random', size: 0.5, rate: 0.5 } }),
+    s('Hollywood Christmas', 'hollywood', ({ head, k }) => (head ? [C.rosso, abete][k % 2] : C.rosso), {
+      bars: oro, move: { type: 'circle', size: 0.4, rate: 0.5 }, color: { type: 'alternate', rate: 1 } }),
+    s('Paparazzi', 'hollywood', byType(C.bianco, C.rosso), {
+      bars: C.bianco, move: { type: 'random', size: 0.7, rate: 1 }, color: { type: 'flash', rate: 2 } }),
+    s('Insegna luminosa', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosso, 0.6]), {
+      bars: oro }),
+    s('Lento da film', 'hollywood', byType([C.magenta, 0.6], [C.rosso, 0.7]), {
+      bars: [C.ambra, 0.7], move: { type: 'circle', size: 0.25, rate: 0.12 } }),
+
     // --- Natale ---
     s('Natale classico', 'natale', cycle(C.rosso, abete, C.caldo)),
     s('Albero', 'natale', byType(abete, oro), { color: { type: 'breathe', rate: 0.5 } }),

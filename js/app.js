@@ -29,7 +29,7 @@ if (saved.patch && !saved.patch.some((p) => p.type === 'par')) {
   saved.patch = [...saved.patch.map((p) => ({ type: 'head', ...p })), ...clone(DEFAULT_PATCH.filter((p) => p.type === 'par'))];
 }
 // v6: schema definitivo (struttura della stampa) -> fari nelle nuove posizioni
-if (saved.patch && (saved.layoutRev ?? 0) < 2) saved.patch.forEach((p) => { delete p.x; delete p.y; });
+if (saved.patch && (saved.layoutRev ?? 0) < 3) saved.patch.forEach((p) => { delete p.x; delete p.y; });
 // v5: arrivano le 4 barre LED -> aggiunte in fondo (e i fari tornano nelle posizioni del nuovo schema)
 if (saved.patch && !saved.patch.some((p) => p.type === 'bar')) {
   saved.patch = [...saved.patch, ...clone(DEFAULT_PATCH.filter((p) => p.type === 'bar'))];
@@ -51,7 +51,7 @@ const cfg = {
   theme: saved.theme || 'viola',
   bright: saved.bright ?? 1,
   favInit: !!saved.favInit,
-  layoutRev: 2,
+  layoutRev: 3,
   quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
 };
 

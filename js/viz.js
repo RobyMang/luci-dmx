@@ -6,13 +6,13 @@ import { typeOf } from './fixtures.js';
 
 const MX = 28, MT = 26, MB = 40; // margini (px)
 
-// Schema definitivo: struttura 3x3 m della stampa al centro, tavolo bianco davanti, casse su treppiedi bianchi.
-// In alto sulla struttura: Teste 1 e 4 agli angoli, Barre 2 e 3 al centro (verso la stampa); Barre 1 e 4 sui montanti.
-// Sul tavolo: Teste 2 e 3. A terra: PAR 1 e 4 dentro i treppiedi, PAR 2 e 3 sotto il tavolo verso il fronte bianco.
+// Schema definitivo (foto del set "Hollywood Christmas Night"), struttura 3x3 m della stampa:
+// barra alta, da sinistra: Testa 1 · Barra 2 (orizzontale) · PAR 2 · PAR 3 · Barra 3 (orizzontale) · Testa 4
+// montanti: Barra 1 e Barra 4 in verticale · tavolo: Testa 2 e Testa 3 · treppiedi: PAR 1 e PAR 4 dentro la lycra.
 const PLAN = {
-  head: [[0.3, 0.1], [0.36, 0.62], [0.64, 0.62], [0.7, 0.1]],
-  par: [[0.16, 0.92], [0.43, 0.92], [0.57, 0.92], [0.84, 0.92]],
-  bar: [[0.25, 0.42], [0.445, 0.12], [0.555, 0.12], [0.75, 0.42]],
+  head: [[0.18, 0.08], [0.33, 0.62], [0.67, 0.62], [0.82, 0.08]],
+  par: [[0.1, 0.92], [0.45, 0.08], [0.55, 0.08], [0.9, 0.92]],
+  bar: [[0.2, 0.4], [0.32, 0.13], [0.68, 0.13], [0.8, 0.4]],
 };
 export function defaultLayout(patch) {
   const count = {}, seen = {};

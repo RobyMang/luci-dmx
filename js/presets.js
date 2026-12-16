@@ -2,7 +2,7 @@
 import { hexToRgb, hsv } from './engine.js';
 import { typeOf, mirrorOf } from './fixtures.js';
 
-export const PRESETS_REV = 5;
+export const PRESETS_REV = 6;
 export const GROUPS = [
   ['hollywood', 'Hollywood (set stampa)'],
   ['natale', 'Natale'],
@@ -86,6 +86,16 @@ export function buildPresets(patch) {
       bars: oro }),
     s('Lento da film', 'hollywood', byType([C.magenta, 0.6], [C.rosso, 0.7]), {
       bars: [C.ambra, 0.7], move: { type: 'circle', size: 0.25, rate: 0.12 } }),
+
+    // cena: teste spente (niente fasci negli occhi a tavola), luce calda e ferma
+    s('Discorso', 'hollywood', ({ head, k, n }) => (head ? [C.caldo, k === 0 || k === n - 1 ? 0.7 : 0] : [C.ambra, 0.5]), {
+      bars: [oro, 0.7], pos: (side) => [0.5 - side * 0.25, 0.62] }),
+    s('Cena · antipasti', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.ambra, 0.5]), {
+      bars: [oro, 0.6] }),
+    s('Cena · primi', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosso, 0.45]), {
+      bars: [C.ambra, 0.6] }),
+    s('Dolce', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosa, 0.5]), {
+      bars: [oro, 0.6], color: { type: 'breathe', rate: 0.25 } }),
 
     // --- Natale ---
     s('Natale classico', 'natale', cycle(C.rosso, abete, C.caldo)),

@@ -1,7 +1,8 @@
 // Uscita DMX512: universo + driver per il cavo DSD TECH SH-RS09C (chip FTDI, tipo "Open DMX").
 // Open DMX = il computer genera tutto il segnale: BREAK, poi start code 0 + 512 canali a 250000 baud 8N2.
 
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { sleep } from './clock.js';
+export { sleep };
 
 // Ogni byte DMX dura 44µs. Mandiamo solo i canali usati dai fari (non tutti i 512):
 // il frame è più corto, sta tutto nel buffer del chip e non viene mai troncato dal BREAK successivo

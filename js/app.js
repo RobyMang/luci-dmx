@@ -1,5 +1,7 @@
 import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, BAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf } from './fixtures.js';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, BAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js';
+import { everyTick } from './clock.js';
+import { DEFAULT_SERA } from './sera.js';
 import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js';
 import { Stage, defaultLayout } from './viz.js';
 import { BeatDetector } from './beat.js';
@@ -52,6 +54,8 @@ const cfg = {
   bright: saved.bright ?? 1,
   favInit: !!saved.favInit,
   layoutRev: 3,
+  favRev: saved.favRev || 0,
+  sera: { at: -1, steps: clone(DEFAULT_SERA), ...(saved.sera || {}) },
   quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
 };
 
@@ -72,6 +76,13 @@ if (!cfg.favInit) {
   cfg.favInit = true;
 }
 
+// scene del set Hollywood tra le preferite (una volta sola)
+if (cfg.favRev < 1) {
+  const HW = ['Red carpet', 'Prima del film', 'Hollywood Christmas', 'Paparazzi', 'Insegna luminosa', 'Lento da film'];
+  for (const s of cfg.scenes) if (HW.includes(s.name)) s.fav = true;
+  cfg.favRev = 1;
+}
+
 defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
 const N = cfg.patch.length;
 const isHead = (i) => movesOf(cfg.patch[i]);
@@ -87,6 +98,9 @@ let selected = new Set([...Array(N).keys()]);
 let activeScene = -1;
 let lastScene = -1; // ultima scena richiamata/salvata (resta anche se poi ritocchi le luci)
 const seq = { on: false, last: -1, idx: -1 };
+
+let seraEdit = false; // scaletta in modifica
+let prova = null; // prova fari in corso: { i, t, c }
 
 let saveTimer = null;
 function persist() {
@@ -156,6 +170,7 @@ document.querySelectorAll('.tabs button').forEach((b) =>
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
     if (b.dataset.tab === 'test') drawTest();
     if (b.dataset.tab === 'scene') drawScenes();
+    if (b.dataset.tab !== 'test') stopProva();
     if (b.dataset.tab === 'quiz') { drawQuizMap(); drawQuizStatus(); }
   }));
 
@@ -203,6 +218,8 @@ function setLocked(on) {
     const cur = document.querySelector('.tabs button.on')?.dataset.tab;
     if (cur === 'test' || cur === 'setup') document.querySelector('.tabs button[data-tab=live]').click();
     if (editScenes) $('#editScenes').click();
+    if (seraEdit) { seraEdit = false; drawSera(); }
+    stopProva();
     if (stage.editing) setLayoutEdit(false);
   }
   persist();
@@ -1098,6 +1115,119 @@ const stage = new Stage($('#stage'), {
   onMove: (i, x, y) => { cfg.patch[i].x = x; cfg.patch[i].y = y; },
   onMoveEnd: () => persist(),
 });
+// ---------- SCALETTA DELLA SERATA ----------
+function seraGo(k) {
+  const st = cfg.sera.steps[k];
+  if (!st) return;
+  const prev = cfg.sera.steps[cfg.sera.at];
+  if (seq.on) setSeq(false);
+  stopShow();
+  stopProva();
+  engine.blackout = false;
+  $('#blackout').classList.remove('on');
+  if (prev?.quiz && !st.quiz && cfg.quiz.on) { cfg.quiz.on = false; drawQuizStatus(); }
+  cfg.sera.at = k;
+  const show = st.show && SHOWS.find((x) => x.id === st.show);
+  if (show) { player.start(show); drawShows(); }
+  else {
+    const i = cfg.scenes.findIndex((s) => s.name === st.scene);
+    if (i >= 0) recall(i);
+    else toast(`La scena "${st.scene}" non c'è più: scegline un'altra con ✎ Modifica`);
+  }
+  // durante il gioco comanda Il Cervellone, se è collegato
+  if (st.quiz && quiz.status === 'ok' && !cfg.quiz.on) $('#quizToggle').click();
+  drawSera();
+  persist();
+}
+function drawSera() {
+  const { steps, at } = cfg.sera;
+  $('#seraEdit').textContent = seraEdit ? '✓ Fatto' : '✎ Modifica';
+  if (seraEdit) return drawSeraEdit();
+  const next = steps[at + 1];
+  $('#seraBox').replaceChildren(
+    h('div', { class: 'sera-go' },
+      h('button', { class: 'btn big', disabled: at <= 0, 'aria-label': 'Torna al momento precedente', onclick: () => seraGo(at - 1) }, '◀'),
+      h('button', { class: 'btn sera-next', disabled: !next, onclick: () => seraGo(at + 1) },
+        h('small', {}, next ? (at < 0 ? 'Inizia con' : 'Avanti') : 'Fine scaletta'), h('b', {}, next ? next.name : steps[at]?.name || '—'))),
+    h('div', { class: 'sera-list' }, ...steps.map((s, k) =>
+      h('button', { class: 'chip' + (k === at ? ' on' : k < at ? ' done' : ''), onclick: () => seraGo(k) }, `${k + 1}. ${s.name}`))));
+}
+function drawSeraEdit() {
+  const { steps } = cfg.sera;
+  const changed = () => { persist(); drawSeraEdit(); };
+  // il segno "siamo qui" segue il suo momento anche se sposti o togli gli altri
+  const edit = (fn) => { const cur = steps[cfg.sera.at]; fn(); cfg.sera.at = cur ? steps.indexOf(cur) : -1; changed(); };
+  $('#seraBox').replaceChildren(
+    ...steps.map((s, k) => {
+      const name = h('input', { type: 'text', value: s.name, 'aria-label': 'Nome del momento' });
+      name.addEventListener('change', () => { s.name = name.value.trim() || s.name; persist(); });
+      const cur = s.show ? 'show:' + s.show : 'scene:' + s.scene;
+      const opt = (v, l) => h('option', { value: v, selected: v === cur }, l);
+      const sel = h('select', { 'aria-label': 'Scena del momento' },
+        h('optgroup', { label: 'Spettacoli' }, ...SHOWS.map((x) => opt('show:' + x.id, `${x.icon} ${x.name}`))),
+        ...GROUPS.map(([g, l]) => [l, cfg.scenes.filter((x) => x.group === g)]).filter(([, l]) => l.length)
+          .map(([l, list]) => h('optgroup', { label: l }, ...list.map((x) => opt('scene:' + x.name, x.name)))));
+      if (!s.show && !cfg.scenes.some((x) => x.name === s.scene)) sel.prepend(opt(cur, `${s.scene} (non c'è più)`));
+      sel.addEventListener('change', () => {
+        delete s.show; delete s.scene;
+        const j = sel.value.indexOf(':');
+        s[sel.value.slice(0, j)] = sel.value.slice(j + 1);
+        persist();
+      });
+      return h('div', { class: 'sera-row' }, name, sel,
+        h('button', { class: 'btn sm', disabled: k === 0, 'aria-label': 'Sposta su', onclick: () => edit(() => steps.splice(k - 1, 0, ...steps.splice(k, 1))) }, '↑'),
+        h('button', { class: 'btn sm', disabled: k === steps.length - 1, 'aria-label': 'Sposta giù', onclick: () => edit(() => steps.splice(k + 1, 0, ...steps.splice(k, 1))) }, '↓'),
+        h('button', { class: 'btn sm', 'aria-label': 'Togli', onclick: () => { if (confirm(`Togliere "${s.name}" dalla scaletta?`)) edit(() => steps.splice(k, 1)); } }, '✕'));
+    }),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn', onclick: () => edit(() => steps.push({ name: 'Nuovo momento', scene: 'Red carpet' })) }, '+ Aggiungi momento'),
+      h('button', { class: 'btn', onclick: () => { cfg.sera.at = -1; persist(); toast('La scaletta riparte dal primo momento'); } }, '↺ Riparti da capo')));
+}
+$('#seraEdit').onclick = () => { seraEdit = !seraEdit; drawSera(); };
+
+// ---------- PROVA FARI: uno alla volta, con nome e posizione ----------
+const PROVA_COL = [['ROSSO', 1, 0, 0], ['VERDE', 0, 1, 0], ['BLU', 0, 0, 1], ['BIANCO', 1, 1, 1]];
+const PROVA_T = 1.2; // secondi per colore
+function startProva(i) {
+  if (seq.on) setSeq(false);
+  stopShow();
+  overrides.clear();
+  drawTest();
+  prova = { i, t: 0, c: 0 };
+  drawProva();
+}
+function stopProva() { if (prova) { prova = null; drawProva(); } }
+function drawProva() {
+  if (!prova) {
+    $('#prova').replaceChildren(h('button', { class: 'btn big', onclick: () => startProva(0) }, '▶ Inizia la prova'),
+      h('p', { class: 'hint' }, 'Guarda se si accende il faro giusto, con i colori giusti. Faro sbagliato o spento = controlla indirizzo e cavo. Colori sbagliati = controlla il profilo canali.'));
+    return;
+  }
+  const { i } = prova, p = cfg.patch[i], c = PROVA_COL[prova.c];
+  $('#prova').replaceChildren(
+    h('div', { class: 'prova-now' }, h('b', {}, p.name), h('span', {}, placeOf(cfg.patch, i)),
+      h('small', {}, `faro ${i + 1} di ${N} · indirizzo ${String(p.address).padStart(3, '0')}`),
+      h('em', { style: `--c:${rgbToHex(c[1], c[2], c[3])}` }, c[0])),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn big', disabled: i === 0, onclick: () => startProva(i - 1) }, '◀ Prima'),
+      h('button', { class: 'btn big on', onclick: () => (i + 1 < N ? startProva(i + 1) : (stopProva(), toast('Prova finita: tutti i fari controllati'))) }, i + 1 < N ? '✓ Va bene, prossimo ▶' : '✓ Finito'),
+      h('button', { class: 'btn big', onclick: stopProva }, '■ Ferma')));
+}
+// i colori girano sul faro in prova finché non passi al prossimo; gli altri restano spenti
+function provaOut(out, dt) {
+  if (!prova) return out;
+  prova.t += dt;
+  const c = Math.floor(prova.t / PROVA_T) % PROVA_COL.length;
+  const [label, r, g, b] = PROVA_COL[c];
+  if (c !== prova.c) { // aggiorna solo il colore: ridisegnare i tasti farebbe perdere i tocchi
+    prova.c = c;
+    const em = $('#prova em');
+    em.textContent = label;
+    em.style.setProperty('--c', rgbToHex(r, g, b));
+  }
+  return out.map((o, i) => (i === prova.i ? { ...o, pan: 0.5, tilt: 0.5, dim: 1, strobe: 0, r, g, b } : { ...o, dim: 0, strobe: 0 }));
+}
+
 function setLayoutEdit(on) {
   stage.editing = on;
   $('#stage').style.touchAction = on ? 'none' : '';
@@ -1113,8 +1243,8 @@ $('#layoutReset').onclick = () => {
   persist();
 };
 let last = performance.now();
-function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+function step(now) {
+  const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
   last = now;
 
   if (seq.on) {
@@ -1131,7 +1261,7 @@ function frame(now) {
   if (label && cd.textContent !== String(label)) cd.textContent = label;
   cd.classList.toggle('txt', typeof label === 'string' && label.length > 3);
 
-  const out = bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000));
+  const out = provaOut(bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000)), dt);
   renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
   // trasmetti solo fino all'ultimo canale usato (+ quelli toccati in Test canali)
   universe.size = Math.max(...cfg.patch.map((p, i) => p.address + chCount(i) - 1), ...overrides.keys());
@@ -1146,8 +1276,13 @@ function frame(now) {
     p.style.background = rgbToHex(f.r, f.g, f.b);
     p.classList.toggle('dim', !selected.has(i));
   });
+}
+function frame(now) {
+  step(now);
   requestAnimationFrame(frame);
 }
+// finestra nascosta: il browser ferma i fotogrammi, ma le luci devono continuare
+everyTick(() => { if (performance.now() - last > 100) step(performance.now()); });
 
 drawSel();
 syncLive();
@@ -1157,6 +1292,8 @@ drawPatch();
 drawProfile();
 drawCalib();
 drawShows();
+drawSera();
+drawProva();
 micUi();
 drawQuizMap();
 drawQuizHow();

@@ -100,3 +100,14 @@ export function mirrorOf(patch) {
   let k = 0;
   return patch.map((p) => (typeOf(p) === 'bar' && pars.length ? pars[k++ % pars.length] : -1));
 }
+
+// Dove sta ogni faro nel set (per la prova fari), nell'ordine della patch per tipo.
+const PLACES = {
+  head: ['in alto a sinistra, sulla struttura', 'sul tavolo, a sinistra', 'sul tavolo, a destra', 'in alto a destra, sulla struttura'],
+  par: ['nel treppiede di sinistra', 'in alto al centro, a sinistra', 'in alto al centro, a destra', 'nel treppiede di destra'],
+  bar: ['montante sinistro, in verticale', 'barra alta, a sinistra', 'barra alta, a destra', 'montante destro, in verticale'],
+};
+export function placeOf(patch, i) {
+  const t = typeOf(patch[i]);
+  return PLACES[t]?.[patch.slice(0, i).filter((p) => typeOf(p) === t).length] || '';
+}

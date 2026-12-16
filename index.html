@@ -46,6 +46,10 @@
     <!-- LIVE -->
     <section id="tab-live" class="tab on">
       <div class="stage"><canvas id="stage"></canvas><div class="stage-tools"><button class="stage-btn" id="layoutReset" hidden>↺ Iniziale</button><button class="stage-btn" id="layoutBtn">✥ Sposta fari</button></div></div>
+      <div class="card sera">
+        <h3>Scaletta della serata <button class="btn sm" id="seraEdit">✎ Modifica</button></h3>
+        <div id="seraBox"></div>
+      </div>
       <div class="card fav-card">
         <h3>Scene preferite <small>scegli quali con ★ in Scene → Modifica</small></h3>
         <div class="favs" id="favs"></div>
@@ -133,6 +137,10 @@
 
     <!-- TEST -->
     <section id="tab-test" class="tab">
+      <div class="card">
+        <h3>Prova fari <small>si accendono uno alla volta: rosso, verde, blu, bianco</small></h3>
+        <div id="prova"></div>
+      </div>
       <div class="card">
         <h3>Test canali <small>muovi un fader per scoprire cosa fa ogni canale</small></h3>
         <div class="chips" id="testSel"></div>

@@ -2,7 +2,7 @@
 import { hexToRgb, hsv } from './engine.js';
 import { typeOf, mirrorOf } from './fixtures.js';
 
-export const PRESETS_REV = 6;
+export const PRESETS_REV = 7;
 export const GROUPS = [
   ['hollywood', 'Hollywood (set stampa)'],
   ['natale', 'Natale'],
@@ -94,6 +94,9 @@ export function buildPresets(patch) {
       bars: [oro, 0.6] }),
     s('Cena · primi', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosso, 0.45]), {
       bars: [C.ambra, 0.6] }),
+    // giochi in sala: PAR e barre chiari e fissi per vedere chi gioca, le teste colorate si muovono piano
+    s('Giochi', 'hollywood', ({ head, k }) => (head ? [[C.rosso, C.ambra, C.magenta, abete][k % 4], 0.8] : C.caldo), {
+      bars: oro, move: { type: 'circle', size: 0.35, rate: 0.5 } }),
     s('Dolce', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosa, 0.5]), {
       bars: [oro, 0.6], color: { type: 'breathe', rate: 0.25 } }),
 

@@ -76,6 +76,9 @@ if (!cfg.favInit) {
   cfg.favInit = true;
 }
 
+// il gioco della serata non è il quiz: chi ha già la prima scaletta passa alla scena "Giochi"
+for (const st of cfg.sera.steps) if (st.quiz) { delete st.quiz; if (st.scene === 'Insegna luminosa') st.scene = 'Giochi'; }
+
 // scene del set Hollywood tra le preferite (una volta sola)
 if (cfg.favRev < 1) {
   const HW = ['Red carpet', 'Prima del film', 'Hollywood Christmas', 'Paparazzi', 'Insegna luminosa', 'Lento da film'];
@@ -1119,13 +1122,11 @@ const stage = new Stage($('#stage'), {
 function seraGo(k) {
   const st = cfg.sera.steps[k];
   if (!st) return;
-  const prev = cfg.sera.steps[cfg.sera.at];
   if (seq.on) setSeq(false);
   stopShow();
   stopProva();
   engine.blackout = false;
   $('#blackout').classList.remove('on');
-  if (prev?.quiz && !st.quiz && cfg.quiz.on) { cfg.quiz.on = false; drawQuizStatus(); }
   cfg.sera.at = k;
   const show = st.show && SHOWS.find((x) => x.id === st.show);
   if (show) { player.start(show); drawShows(); }
@@ -1134,8 +1135,6 @@ function seraGo(k) {
     if (i >= 0) recall(i);
     else toast(`La scena "${st.scene}" non c'è più: scegline un'altra con ✎ Modifica`);
   }
-  // durante il gioco comanda Il Cervellone, se è collegato
-  if (st.quiz && quiz.status === 'ok' && !cfg.quiz.on) $('#quizToggle').click();
   drawSera();
   persist();
 }

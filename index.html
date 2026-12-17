@@ -52,9 +52,19 @@
       </div>
       <div class="card fav-card">
         <h3>Scene preferite <small>scegli quali con ★ in Scene → Modifica</small></h3>
+        <div class="row layer" id="layerBox"></div>
         <div class="favs" id="favs"></div>
       </div>
       <div class="grid quick">
+        <div class="card">
+          <h3>Posizioni teste <button class="btn sm" id="posEdit">✎ Modifica</button></h3>
+          <div class="row pos-list" id="positions" style="margin-top:0"></div>
+          <p class="hint">Per salvarne una: seleziona le teste, puntale col riquadro Posizione qui sotto, poi ✎ Modifica → 💾 Salva qui.</p>
+        </div>
+        <div class="card">
+          <h3>Luce per tipo di faro <small>abbassa un gruppo sopra qualsiasi scena</small></h3>
+          <div id="groupDim"></div>
+        </div>
         <div class="card">
           <h3>Pilota automatico <small>cambia scena da solo a tempo di musica</small></h3>
           <div class="row" style="margin-top:0">

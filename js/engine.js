@@ -16,6 +16,7 @@ export const COLOR_FX = [
   ['rainbow', 'Arcobaleno'],
   ['chase', 'Rincorsa'],
   ['alternate', 'Alterna'],
+  ['wave', 'Onda'],
   ['breathe', 'Respiro'],
   ['flash', 'Flash a tempo'],
   ['random', 'Colori casuali'],
@@ -66,6 +67,15 @@ export class Engine {
     this.color = { type: 'none', rate: 1, spread: true };
     this.trans = null;
     this.out = [];
+    this.xs = null; // posizione sul palco da sinistra (0) a destra (1): onde e rincorse vanno in quel verso
+  }
+
+  setPositions(xs) {
+    const lo = Math.min(...xs), hi = Math.max(...xs);
+    this.xs = xs.map((x) => (hi > lo ? (x - lo) / (hi - lo) : 0));
+    const order = xs.map((x, i) => [x, i]).sort((a, b) => a[0] - b[0]);
+    this.rank = [];
+    order.forEach(([, i], k) => (this.rank[i] = k));
   }
 
   snapshot() {
@@ -140,10 +150,13 @@ export class Engine {
     const c = this.color;
     if (c.type !== 'none') {
       const beat = this.phase * c.rate;
-      const off = c.spread ? i / n : 0;
+      const x = this.xs ? this.xs[i] : i / n;
+      const off = c.spread ? x : 0;
       switch (c.type) {
         case 'rainbow': [r, g, b] = hsv(beat / 8 + off); break;
-        case 'chase': dimMul = Math.floor(beat) % n === i ? 1 : 0; break;
+        case 'chase': dimMul = Math.floor(beat) % n === (this.rank ? this.rank[i] : i) ? 1 : 0; break;
+        // l'onda attraversa il palco da sinistra a destra in 2 battiti
+        case 'wave': dimMul = 0.12 + 0.88 * (0.5 + 0.5 * Math.cos(TAU * (beat / 2 - x * 0.9))) ** 2; break;
         case 'alternate': dimMul = (Math.floor(beat) + i) % 2 === 0 ? 1 : 0; break;
         case 'breathe': dimMul = 0.5 - 0.5 * Math.cos(TAU * (beat / 2 + (c.spread ? off : 0))); break;
         case 'flash': dimMul = Math.exp(-(beat % 1) * 5); break;

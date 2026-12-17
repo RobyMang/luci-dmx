@@ -55,6 +55,8 @@ const cfg = {
   favInit: !!saved.favInit,
   layoutRev: 3,
   favRev: saved.favRev || 0,
+  groupDim: { head: 1, par: 1, bar: 1, ...(saved.groupDim || {}) }, // cursori per tipo di faro
+  positions: saved.positions || null, // posizioni salvate delle teste: { name, link, p:[[pan,tilt]…] }
   sera: { at: -1, steps: clone(DEFAULT_SERA), ...(saved.sera || {}) },
   quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
 };
@@ -93,6 +95,26 @@ const profileOf = (i) => cfg.profiles[cfg.patch[i].type] || cfg.profiles.head;
 const engine = new Engine(N, cfg.patch.map((p, i) => isHead(i)), mirrorOf(cfg.patch));
 engine.bpm = cfg.bpm;
 if (saved.live) engine.apply(saved.live, 0);
+
+// posizioni di partenza: copiate dalle scene (si rifanno sul posto con "Salva")
+const headIdx = cfg.patch.map((p, i) => i).filter(isHead);
+if (!cfg.positions) {
+  const from = (scene, fb) => {
+    const s = cfg.scenes.find((x) => x.name === scene);
+    return headIdx.map((i) => (s ? [s.snap.fx[i].pan, s.snap.fx[i].tilt] : fb));
+  };
+  cfg.positions = [
+    { name: 'Discorso', link: 'Discorso', p: from('Discorso', [0.5, 0.62]) },
+    { name: 'Torta', link: 'Taglio torta', p: from('Taglio torta', [0.5, 0.72]) },
+    { name: 'Pista', link: '', p: headIdx.map(() => [0.5, 0.7]) },
+    { name: 'Stampa', link: '', p: headIdx.map(() => [0.5, 0.3]) },
+  ];
+}
+// valori delle teste per una posizione salvata (gli altri fari restano come sono)
+const posFx = (pos) => cfg.patch.map((_, i) => {
+  const k = headIdx.indexOf(i);
+  return k >= 0 && pos.p[k] ? { pan: pos.p[k][0], tilt: pos.p[k][1] } : {};
+});
 
 const universe = new Universe();
 const overrides = new Map(); // canale assoluto -> valore (pagina Test)
@@ -222,6 +244,7 @@ function setLocked(on) {
     if (cur === 'test' || cur === 'setup') document.querySelector('.tabs button[data-tab=live]').click();
     if (editScenes) $('#editScenes').click();
     if (seraEdit) { seraEdit = false; drawSera(); }
+    if (posEdit) { posEdit = false; drawPositions(); }
     stopProva();
     if (stage.editing) setLayoutEdit(false);
   }
@@ -391,7 +414,15 @@ function drawSwatches() {
 const fDim = fader({ label: 'Dimmer fari selezionati', value: 100, fmt: pct, oninput: (v) => forSel((f) => (f.dim = v / 100)) });
 const fStrobe = fader({ label: 'Strobo', value: 0, fmt: (v) => (v ? pct(v) : 'spento'), oninput: (v) => forSel((f) => (f.strobe = v / 100)) });
 const fMaster = fader({ label: 'Master (tutte)', value: engine.master * 100, fmt: pct, oninput: (v) => { engine.master = v / 100; persist(); } });
+const GROUP_NAMES = [['head', 'Teste mobili'], ['par', 'PAR'], ['bar', 'Barre LED']].filter(([t]) => cfg.patch.some((p) => typeOf(p) === t));
+const groupFaders = GROUP_NAMES.map(([t, l]) => fader({ label: l, value: Math.round(cfg.groupDim[t] * 100), fmt: pct,
+  oninput: (v) => { cfg.groupDim[t] = v / 100; persist(); } }));
+$('#groupDim').replaceChildren(...groupFaders);
 $('#levels').replaceChildren(fDim, fStrobe, fMaster);
+// i cursori per tipo valgono sopra tutto: scene, spettacoli, flash
+function groupOut(out) {
+  return out.map((o, i) => { const k = cfg.groupDim[typeOf(cfg.patch[i])] ?? 1; return k === 1 ? o : { ...o, dim: o.dim * k }; });
+}
 
 // ---------- LIVE: XY pad ----------
 const xy = $('#xy');
@@ -449,6 +480,49 @@ const POS = [
 ];
 $('#posPresets').replaceChildren(...POS.map(([l, fn]) => h('button', { class: 'btn', onclick: () => forSelHeads(fn) }, l)));
 
+// ---------- LIVE: posizioni salvate delle teste ----------
+let posEdit = false;
+function goPos(pos) {
+  if (seq.on) setSeq(false);
+  engine.apply({ fx: posFx(pos), move: { type: 'none' } }, cfg.fade);
+  activeScene = -1;
+  syncLive();
+  persist();
+}
+function savePos(pos) {
+  pos.p = headIdx.map((i) => [engine.fx[i].pan, engine.fx[i].tilt]);
+  persist();
+  toast(`Posizione "${pos.name}" salvata`);
+}
+function drawPositions() {
+  $('#posEdit').textContent = posEdit ? '✓ Fatto' : '✎ Modifica';
+  if (!posEdit) {
+    $('#positions').replaceChildren(...cfg.positions.map((pos) => h('button', { class: 'btn big', onclick: () => goPos(pos) }, '◎ ' + pos.name)),
+      h('button', { class: 'btn big', onclick: () => {
+        const name = prompt('Nome della posizione (es. Torta, Discorso, DJ)');
+        if (!name) return;
+        const pos = { name, link: '', p: [] };
+        cfg.positions.push(pos);
+        savePos(pos);
+        drawPositions();
+      } }, '+ Salva come nuova'));
+    return;
+  }
+  $('#positions').replaceChildren(...cfg.positions.map((pos, k) => {
+    const name = h('input', { type: 'text', value: pos.name, 'aria-label': 'Nome della posizione' });
+    name.addEventListener('change', () => { pos.name = name.value.trim() || pos.name; persist(); });
+    const link = h('select', { 'aria-label': 'Usala con la scena' },
+      h('option', { value: '', selected: !pos.link }, 'non legata a scene'),
+      ...cfg.scenes.map((s) => h('option', { value: s.name, selected: s.name === pos.link }, 'sempre con: ' + s.name)));
+    link.addEventListener('change', () => { pos.link = link.value; persist(); });
+    return h('div', { class: 'sera-row pos-row' }, name, link,
+      h('button', { class: 'btn sm', onclick: () => { goPos(pos); } }, 'Vai'),
+      h('button', { class: 'btn sm on', onclick: () => { if (confirm(`Salvare in "${pos.name}" le teste come sono adesso?`)) savePos(pos); } }, '💾 Salva qui'),
+      h('button', { class: 'btn sm', 'aria-label': 'Togli', onclick: () => { if (confirm(`Togliere la posizione "${pos.name}"?`)) { cfg.positions.splice(k, 1); persist(); drawPositions(); } } }, '✕'));
+  }));
+}
+$('#posEdit').onclick = () => { posEdit = !posEdit; drawPositions(); };
+
 // ---------- LIVE: effetti ----------
 const RATES = [[0.25, '÷4'], [0.5, '÷2'], [1, '×1'], [2, '×2'], [4, '×4']];
 function setMoveFx(t) { engine.move.type = t; activeScene = -1; drawMoveFx(); persist(); }
@@ -495,10 +569,20 @@ let editScenes = false;
 function sceneColors(s) {
   return s.fx.map((f) => rgbToHex(f.r * f.dim, f.g * f.dim, f.b * f.dim));
 }
-function recall(i) {
+// part: 'all' | 'color' (solo colori e intensità) | 'move' (solo posizione e movimento)
+function recall(i, part = 'all') {
   const s = cfg.scenes[i];
   if (!s) return;
-  engine.apply(s.snap, cfg.fade);
+  let snap = s.snap;
+  const link = cfg.positions.find((p) => p.link && p.link === s.name);
+  if (link) { // la scena usa una posizione salvata: le teste puntano lì
+    const pf = posFx(link);
+    snap = { ...snap, fx: snap.fx.map((f, j) => ({ ...f, ...pf[j] })), move: { ...snap.move, type: 'none' } };
+  }
+  if (part === 'color') snap = { fx: snap.fx.map(({ pan, tilt, ...rest }) => rest), color: snap.color };
+  if (part === 'move') snap = { fx: snap.fx.map((f, j) => (isHead(j) ? { pan: f.pan, tilt: f.tilt } : {})), move: snap.move };
+  engine.apply(snap, cfg.fade);
+  if (part !== 'all') { syncLive(); persist(); return; }
   activeScene = i;
   lastScene = i;
   syncLive();
@@ -521,12 +605,22 @@ function drawUpdateBtn() {
   b.hidden = !s;
   if (s) b.textContent = `⟳ Aggiorna "${s.name}"`;
 }
+// scene sovrapposte: il prossimo tocco su una scena prende solo i colori o solo il movimento
+let layer = 'all';
+function takeLayer() { const l = layer; if (l !== 'all') { layer = 'all'; drawLayer(); } return l; }
+function drawLayer() {
+  const b = (v, l) => h('button', { class: 'btn sm' + (layer === v ? ' on' : ''), onclick: () => { layer = layer === v ? 'all' : v; drawLayer(); } }, l);
+  $('#layerBox').replaceChildren(b('color', '🎨 Solo colori'), b('move', '↻ Solo movimento'),
+    h('small', {}, layer === 'color' ? 'tocca una scena: prendo i suoi colori, le teste restano dove sono'
+      : layer === 'move' ? 'tocca una scena: prendo il suo movimento, i colori restano questi'
+      : 'per mescolare due scene: colori da una, movimento da un\'altra'));
+}
 function drawFavs() {
   const favs = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.fav);
   $('#favs').replaceChildren(...(favs.length ? favs.map(([s, i]) => h('button', {
     class: 'fav' + (i === activeScene ? ' on' : ''),
     style: `--g:linear-gradient(135deg,${sceneColors(s.snap).join(',')})`,
-    onclick: () => { stopShow(); recall(i); },
+    onclick: () => { stopShow(); recall(i, takeLayer()); },
   }, h('span', {}, s.name))) : [h('div', { class: 'empty' }, 'Nessuna preferita: vai in Scene → Modifica e tocca ☆ sulle scene che usi di più.')]));
 }
 function drawScenes() {
@@ -549,7 +643,7 @@ function drawScenes() {
         if (editScenes) {
           const name = prompt('Nome della scena', s.name);
           if (name) { s.name = name; persist(); drawScenes(); }
-        } else recall(i);
+        } else recall(i, takeLayer());
       },
     },
     s.name,
@@ -1135,6 +1229,8 @@ function seraGo(k) {
     if (i >= 0) recall(i);
     else toast(`La scena "${st.scene}" non c'è più: scegline un'altra con ✎ Modifica`);
   }
+  const pos = st.pos && cfg.positions.find((p) => p.name === st.pos);
+  if (pos) engine.apply({ fx: posFx(pos), move: { type: 'none' } }, cfg.fade);
   drawSera();
   persist();
 }
@@ -1173,7 +1269,11 @@ function drawSeraEdit() {
         s[sel.value.slice(0, j)] = sel.value.slice(j + 1);
         persist();
       });
-      return h('div', { class: 'sera-row' }, name, sel,
+      const ps = h('select', { 'aria-label': 'Dove puntano le teste' },
+        h('option', { value: '', selected: !s.pos }, 'teste: come la scena'),
+        ...cfg.positions.map((x) => h('option', { value: x.name, selected: x.name === s.pos }, 'teste su: ' + x.name)));
+      ps.addEventListener('change', () => { if (ps.value) s.pos = ps.value; else delete s.pos; persist(); });
+      return h('div', { class: 'sera-row' }, name, sel, ps,
         h('button', { class: 'btn sm', disabled: k === 0, 'aria-label': 'Sposta su', onclick: () => edit(() => steps.splice(k - 1, 0, ...steps.splice(k, 1))) }, '↑'),
         h('button', { class: 'btn sm', disabled: k === steps.length - 1, 'aria-label': 'Sposta giù', onclick: () => edit(() => steps.splice(k + 1, 0, ...steps.splice(k, 1))) }, '↓'),
         h('button', { class: 'btn sm', 'aria-label': 'Togli', onclick: () => { if (confirm(`Togliere "${s.name}" dalla scaletta?`)) edit(() => steps.splice(k, 1)); } }, '✕'));
@@ -1243,6 +1343,7 @@ $('#layoutReset').onclick = () => {
 };
 let last = performance.now();
 function step(now) {
+  engine.setPositions(cfg.patch.map((p) => p.x));
   const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
   last = now;
 
@@ -1260,7 +1361,7 @@ function step(now) {
   if (label && cd.textContent !== String(label)) cd.textContent = label;
   cd.classList.toggle('txt', typeof label === 'string' && label.length > 3);
 
-  const out = provaOut(bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000)), dt);
+  const out = provaOut(groupOut(bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000))), dt);
   renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
   // trasmetti solo fino all'ultimo canale usato (+ quelli toccati in Test canali)
   universe.size = Math.max(...cfg.patch.map((p, i) => p.address + chCount(i) - 1), ...overrides.keys());
@@ -1293,6 +1394,8 @@ drawCalib();
 drawShows();
 drawSera();
 drawProva();
+drawPositions();
+drawLayer();
 micUi();
 drawQuizMap();
 drawQuizHow();

@@ -422,3 +422,14 @@ body.locked #seraEdit { display: none; }
 .prova-now small { color: var(--muted); }
 .prova-now em { font-style: normal; font-weight: 800; display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .prova-now em::before { content: ""; width: 28px; height: 28px; border-radius: 50%; background: var(--c); }
+
+/* ---------- posizioni, gruppi, scene sovrapposte ---------- */
+#posEdit { float: right; }
+.pos-list { flex-wrap: wrap; }
+.sera-row.pos-row { grid-template-columns: auto auto auto; justify-content: start; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.sera-row.pos-row input, .sera-row.pos-row select { grid-column: 1 / -1; }
+.sera-row { grid-template-columns: 1fr 1fr 1fr auto auto auto; }
+.layer { margin: 0 0 10px; align-items: center; flex-wrap: wrap; }
+.layer small { color: var(--muted); }
+body.locked #posEdit { display: none; }
+@media (max-width: 640px) { .sera-row { grid-template-columns: 1fr auto auto auto; } .sera-row input, .sera-row select { grid-column: 1 / -1; } }

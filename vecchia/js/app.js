@@ -1,0 +1,1170 @@
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, BAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf } from './fixtures.js';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js';
+import { Stage, defaultLayout } from './viz.js';
+import { BeatDetector } from './beat.js';
+import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
+import { SHOWS, ShowPlayer } from './shows.js';
+import { MOMENTS, momentOf, QuizLink } from './quiz.js';
+
+// ---------- memoria locale ----------
+const KEY = 'luci-dmx-v1';
+const store = {
+  load() { try { return JSON.parse(localStorage.getItem(KEY + '-vecchia') || localStorage.getItem(KEY)) || {}; } catch { return {}; } },
+  save(o) { try { localStorage.setItem(KEY + '-vecchia', JSON.stringify(o)); } catch {} },
+};
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const saved = store.load();
+// --- migrazione da versioni precedenti ---
+// v1: un solo profilo (teste); profili teste non ancora corretti a mano -> schema nuovo
+if (saved.profile && !saved.profiles) {
+  saved.profiles = (saved.profile.rev ?? 0) >= PROFILE_REV ? { head: saved.profile } : {};
+  delete saved.profile;
+}
+if (saved.profiles?.head && (saved.profiles.head.rev ?? 0) < PROFILE_REV) delete saved.profiles.head;
+if (saved.profiles?.par && (saved.profiles.par.rev ?? 0) < PAR_REV) delete saved.profiles.par;
+if (saved.profiles?.bar && (saved.profiles.bar.rev ?? 0) < BAR_REV) delete saved.profiles.bar;
+// v1: patch con sole teste -> aggiungi i PAR
+if (saved.patch && !saved.patch.some((p) => p.type === 'par')) {
+  saved.patch = [...saved.patch.map((p) => ({ type: 'head', ...p })), ...clone(DEFAULT_PATCH.filter((p) => p.type === 'par'))];
+}
+// v6: schema definitivo (struttura della stampa) -> fari nelle nuove posizioni
+if (saved.patch && (saved.layoutRev ?? 0) < 3) saved.patch.forEach((p) => { delete p.x; delete p.y; });
+// v5: arrivano le 4 barre LED -> aggiunte in fondo (e i fari tornano nelle posizioni del nuovo schema)
+if (saved.patch && !saved.patch.some((p) => p.type === 'bar')) {
+  saved.patch = [...saved.patch, ...clone(DEFAULT_PATCH.filter((p) => p.type === 'bar'))];
+  saved.patch.forEach((p) => { delete p.x; delete p.y; });
+}
+
+const cfg = {
+  patch: saved.patch || clone(DEFAULT_PATCH),
+  profiles: { ...clone(DEFAULT_PROFILES), ...(saved.profiles || {}) },
+  scenes: saved.scenes || [],
+  fade: saved.fade ?? 1,
+  seqBeats: saved.seqBeats ?? 8,
+  bpm: saved.bpm ?? 120,
+  output: saved.output || 'sim', // ultima uscita scelta: si ricollega da sola all'avvio
+  seqGroup: saved.seqGroup || 'all',
+  presetsRev: saved.presetsRev || 0,
+  locked: !!saved.locked,
+  seqRandom: saved.seqRandom ?? true,
+  theme: saved.theme || 'viola',
+  bright: saved.bright ?? 1,
+  favInit: !!saved.favInit,
+  layoutRev: 3,
+  quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
+};
+
+// scene pronte: aggiunte una volta (quelle già presenti con lo stesso nome non si toccano)
+for (const s of cfg.scenes) s.group ||= 'mie';
+if (cfg.presetsRev < PRESETS_REV) {
+  const names = new Set(cfg.scenes.map((s) => s.name));
+  const fresh = buildPresets(cfg.patch).filter((p) => !names.has(p.name));
+  cfg.scenes = [...fresh, ...cfg.scenes];
+  cfg.presetsRev = PRESETS_REV;
+  store.save({ ...saved, ...cfg });
+}
+
+// preferite di partenza (solo la prima volta; poi decidi tu con ★)
+if (!cfg.favInit) {
+  const DEF = ['Natale classico', 'Festa di Natale', 'Disco party', 'Salsa', 'Lento romantico', 'Bianco caldo', 'Luce di servizio', 'Fine serata'];
+  for (const s of cfg.scenes) if (DEF.includes(s.name)) s.fav = true;
+  cfg.favInit = true;
+}
+
+defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
+const N = cfg.patch.length;
+const isHead = (i) => movesOf(cfg.patch[i]);
+const profileOf = (i) => cfg.profiles[cfg.patch[i].type] || cfg.profiles.head;
+const engine = new Engine(N, cfg.patch.map((p, i) => isHead(i)), mirrorOf(cfg.patch));
+engine.bpm = cfg.bpm;
+if (saved.live) engine.apply(saved.live, 0);
+
+const universe = new Universe();
+const overrides = new Map(); // canale assoluto -> valore (pagina Test)
+let output = null; // null = solo simulatore
+let selected = new Set([...Array(N).keys()]);
+let activeScene = -1;
+let lastScene = -1; // ultima scena richiamata/salvata (resta anche se poi ritocchi le luci)
+const seq = { on: false, last: -1, idx: -1 };
+
+let saveTimer = null;
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => store.save({ ...cfg, bpm: engine.bpm, live: engine.snapshot() }), 300);
+}
+
+// ---------- helper DOM ----------
+const $ = (s) => document.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) el.append(c);
+  return el;
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 2600);
+}
+function setFill(input) {
+  const p = ((input.value - input.min) / (input.max - input.min)) * 100;
+  input.style.setProperty('--p', p + '%');
+}
+function fader({ label, min = 0, max = 100, step = 1, value, fmt = (v) => v, oninput }) {
+  const val = h('b', {}, fmt(value));
+  const inp = h('input', { type: 'range', min, max, step, value });
+  setFill(inp);
+  inp.addEventListener('input', () => {
+    setFill(inp);
+    val.textContent = fmt(+inp.value);
+    oninput(+inp.value);
+  });
+  const wrap = h('div', { class: 'fader' }, h('div', { class: 'lbl' }, h('span', {}, label), val), inp);
+  wrap.set = (v) => { inp.value = v; setFill(inp); val.textContent = fmt(v); };
+  return wrap;
+}
+function seg(options, current, onpick) {
+  const el = h('div', { class: 'seg' });
+  const draw = (cur) => {
+    el.replaceChildren(...options.map(([v, l]) =>
+      h('button', { class: v === cur ? 'on' : '', onclick: () => { onpick(v); draw(v); } }, l)));
+  };
+  draw(current);
+  return el;
+}
+const pct = (v) => Math.round(v) + '%';
+const sel = () => [...selected];
+function forSel(fn) {
+  engine.trans = null;
+  for (const i of sel()) fn(engine.fx[i], i);
+  activeScene = -1;
+  persist();
+}
+
+// ---------- tabs ----------
+document.querySelectorAll('.tabs button').forEach((b) =>
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
+    if (b.dataset.tab === 'test') drawTest();
+    if (b.dataset.tab === 'scene') drawScenes();
+    if (b.dataset.tab === 'quiz') { drawQuizMap(); drawQuizStatus(); }
+  }));
+
+// ---------- tasti "tieni premuto" (più dita insieme: vince l'ultimo premuto) ----------
+const bumpsDown = [];
+let bump = null; // null | 'flash' | 'strobe' | 'black'
+document.querySelectorAll('#bumps button').forEach((b) => {
+  const kind = b.dataset.bump;
+  const release = (e) => {
+    const k = bumpsDown.indexOf(e.pointerId + ':' + kind);
+    if (k < 0) return;
+    bumpsDown.splice(k, 1);
+    b.classList.toggle('on', bumpsDown.some((x) => x.endsWith(':' + kind)));
+    bump = bumpsDown.length ? bumpsDown[bumpsDown.length - 1].split(':')[1] : null;
+  };
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { b.setPointerCapture(e.pointerId); } catch {}
+    bumpsDown.push(e.pointerId + ':' + kind);
+    bump = kind;
+    b.classList.add('on');
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((ev) => b.addEventListener(ev, release));
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+});
+let showBump = null; // tasto acceso da uno spettacolo
+function bumpOut(out) {
+  const bump = bumpsDown.length ? bumpsDown[bumpsDown.length - 1].split(':')[1] : showBump;
+  if (!bump) return out;
+  if (bump === 'flash') return out.map((o) => ({ ...o, dim: 1, strobe: 0, r: 1, g: 1, b: 1 }));
+  // strobo con i colori della scena in corso (se un faro è nero, lampeggia bianco)
+  if (bump === 'strobe') return out.map((o) => (Math.max(o.r, o.g, o.b) < 0.05
+    ? { ...o, dim: 1, strobe: 0.85, r: 1, g: 1, b: 1 }
+    : { ...o, dim: 1, strobe: 0.85 }));
+  return out.map((o) => ({ ...o, dim: 0 }));
+}
+
+// ---------- blocco festa: niente impostazioni, test o modifiche alle scene ----------
+function setLocked(on) {
+  cfg.locked = on;
+  document.body.classList.toggle('locked', on);
+  $('#lockBtn').textContent = on ? '🔒' : '🔓';
+  $('#lockBtn').classList.toggle('on', on);
+  if (on) {
+    const cur = document.querySelector('.tabs button.on')?.dataset.tab;
+    if (cur === 'test' || cur === 'setup') document.querySelector('.tabs button[data-tab=live]').click();
+    if (editScenes) $('#editScenes').click();
+    if (stage.editing) setLayoutEdit(false);
+  }
+  persist();
+}
+{
+  const lb = $('#lockBtn');
+  let hold = null;
+  lb.addEventListener('pointerdown', () => {
+    if (!cfg.locked) return;
+    lb.classList.add('holding');
+    hold = setTimeout(() => { hold = null; lb.classList.remove('holding'); setLocked(false); toast('Sbloccato'); }, 2000);
+  });
+  const cancel = () => {
+    lb.classList.remove('holding');
+    if (hold) { clearTimeout(hold); hold = null; toast('Tieni premuto il lucchetto 2 secondi per sbloccare'); }
+  };
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => lb.addEventListener(ev, cancel));
+  lb.addEventListener('click', () => {
+    if (cfg.locked) return;
+    setLocked(true);
+    toast('Bloccato: per sbloccare tieni premuto il lucchetto 2 secondi');
+  });
+  lb.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+// ---------- header: BPM, tap, blackout ----------
+function setBpm(v) {
+  engine.bpm = Math.max(30, Math.min(240, Math.round(v)));
+  $('#bpmVal').textContent = engine.bpm;
+  persist();
+}
+setBpm(engine.bpm);
+$('#bpmDown').onclick = () => setBpm(engine.bpm - 1);
+$('#bpmUp').onclick = () => setBpm(engine.bpm + 1);
+let taps = [];
+$('#tap').addEventListener('pointerdown', () => {
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now);
+  taps = taps.slice(-6);
+  if (taps.length >= 2) {
+    const avg = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+    setBpm(60000 / avg);
+    engine.phase = Math.round(engine.phase); // allinea il battito al tocco
+  }
+  $('#tap').classList.add('hit');
+  setTimeout(() => $('#tap').classList.remove('hit'), 100);
+});
+// STOP: blocca tutto com'è in questo istante (colori e posizioni), toglie effetti, strobo e sequenza.
+// Le luci restano accese: è il contrario del blackout.
+$('#freeze').onclick = () => {
+  const out = engine.out;
+  engine.trans = null;
+  engine.fx = engine.fx.map((f, i) => {
+    const o = out[i] || f;
+    return { ...f, pan: o.pan, tilt: o.tilt, r: o.r, g: o.g, b: o.b, strobe: 0, dim: f.dim > 0.05 ? f.dim : 1 };
+  });
+  engine.move = { ...engine.move, type: 'none' };
+  engine.color = { ...engine.color, type: 'none' };
+  engine.blackout = false;
+  $('#blackout').classList.remove('on');
+  if (seq.on) setSeq(false);
+  stopShow();
+  activeScene = -1;
+  syncLive();
+  drawScenes();
+  persist();
+  $('#freeze').classList.add('hit');
+  setTimeout(() => $('#freeze').classList.remove('hit'), 250);
+  toast('Fermato: luci accese e ferme');
+};
+// tempo automatico dal microfono
+const beat = new BeatDetector();
+beat.onTempo = (bpm) => {
+  // piccoli scarti: avvicinamento morbido; grandi (cambio canzone): salto
+  setBpm(Math.abs(bpm - engine.bpm) > 6 ? bpm : engine.bpm * 0.8 + bpm * 0.2);
+};
+beat.onBeat = () => {
+  // riallinea il battito degli effetti al colpo di cassa
+  const frac = engine.phase - Math.round(engine.phase);
+  if (Math.abs(frac) < 0.35) engine.phase -= frac * 0.3;
+  $('#mic').classList.add('hit');
+  setTimeout(() => $('#mic').classList.remove('hit'), 90);
+};
+function micUi() {
+  $('#mic').classList.toggle('on', beat.on);
+  $('#seqMic').classList.toggle('on', beat.on);
+  $('#seqMic').textContent = beat.on ? '🎤 Segue la musica ✓' : '🎤 Segui la musica';
+}
+async function toggleMic(want = !beat.on) {
+  if (!want) { if (beat.on) { beat.stop(); toast('Tempo manuale'); } micUi(); return; }
+  if (beat.on) return;
+  if (!BeatDetector.supported()) return toast('Microfono non disponibile in questo browser');
+  try {
+    await beat.start();
+    toast('Ascolto la musica: il tempo si regola da solo');
+  } catch (e) {
+    toast('Microfono non autorizzato: ' + (e.message || e));
+  }
+  micUi();
+}
+$('#mic').onclick = () => toggleMic();
+$('#seqMic').onclick = () => toggleMic();
+
+$('#blackout').onclick = () => {
+  engine.blackout = !engine.blackout;
+  $('#blackout').classList.toggle('on', engine.blackout);
+};
+
+// ---------- LIVE: selezione ----------
+function drawSel() {
+  const all = [...Array(N).keys()];
+  const groups = [
+    ['Tutti', all],
+    ['Teste', all.filter(isHead)],
+    ['PAR', all.filter((i) => typeOf(cfg.patch[i]) === 'par')],
+    ['Barre', all.filter((i) => typeOf(cfg.patch[i]) === 'bar')],
+    ...cfg.patch.map((p, i) => [p.name, [i]]),
+  ].filter(([, ids]) => ids.length);
+  const same = (a) => a.length === selected.size && a.every((i) => selected.has(i));
+  $('#sel').replaceChildren(...groups.map(([label, ids]) =>
+    h('button', {
+      class: 'chip' + (same(ids) ? ' on' : ''),
+      onclick: () => {
+        // tocco su una singola testa già nel gruppo -> aggiungi/togli (multi-selezione)
+        if (ids.length === 1 && selected.size < N && !same(ids)) {
+          selected.has(ids[0]) ? selected.delete(ids[0]) : selected.add(ids[0]);
+          if (!selected.size) selected = new Set(ids);
+        } else selected = new Set(ids);
+        drawSel();
+        syncLive();
+      },
+    }, label)));
+}
+
+// ---------- LIVE: colori ----------
+const COLORS = [
+  ['Rosso', '#ff0000'], ['Arancio', '#ff4a00'], ['Ambra', '#ff9a00'], ['Giallo', '#ffe600'],
+  ['Lime', '#7dff00'], ['Verde', '#00ff2a'], ['Acqua', '#00ffa0'], ['Ciano', '#00e5ff'],
+  ['Azzurro', '#0077ff'], ['Blu', '#1500ff'], ['Viola', '#7a00ff'], ['Magenta', '#ff00e1'],
+  ['Rosa', '#ff2a6d'], ['Bianco', '#ffffff'],
+];
+function pickColor(hex) {
+  const [r, g, b] = hexToRgb(hex);
+  forSel((f) => Object.assign(f, { r, g, b }));
+  if (engine.color.type === 'rainbow' || engine.color.type === 'random') setColorFx('none');
+  drawSwatches();
+}
+function drawSwatches() {
+  const cur = engine.fx[sel()[0]];
+  const curHex = cur ? rgbToHex(cur.r, cur.g, cur.b) : '';
+  const custom = h('input', { type: 'color', value: curHex || '#ffffff' });
+  custom.addEventListener('input', () => pickColor(custom.value));
+  $('#swatches').replaceChildren(
+    ...COLORS.map(([name, hex]) => h('button', {
+      class: 'sw' + (hex === curHex ? ' on' : ''),
+      style: `background:${hex};color:${hex}`,
+      title: name,
+      onclick: () => pickColor(hex),
+    }, h('span', {}, name))),
+    h('label', { class: 'sw custom', title: 'Colore personalizzato' }, custom),
+  );
+}
+
+// ---------- LIVE: intensità ----------
+const fDim = fader({ label: 'Dimmer fari selezionati', value: 100, fmt: pct, oninput: (v) => forSel((f) => (f.dim = v / 100)) });
+const fStrobe = fader({ label: 'Strobo', value: 0, fmt: (v) => (v ? pct(v) : 'spento'), oninput: (v) => forSel((f) => (f.strobe = v / 100)) });
+const fMaster = fader({ label: 'Master (tutte)', value: engine.master * 100, fmt: pct, oninput: (v) => { engine.master = v / 100; persist(); } });
+$('#levels').replaceChildren(fDim, fStrobe, fMaster);
+
+// ---------- LIVE: XY pad ----------
+const xy = $('#xy');
+// solo le teste mobili hanno un punto nel pad
+const pts = cfg.patch.map((p, i) => {
+  if (!isHead(i)) return null;
+  const d = h('div', { class: 'pt' }, String(i + 1));
+  xy.append(d);
+  return d;
+});
+const selHeads = () => sel().filter(isHead);
+function forSelHeads(fn) {
+  engine.trans = null;
+  selHeads().forEach((i, k) => fn(engine.fx[i], k, selHeads().length));
+  activeScene = -1;
+  persist();
+}
+function xyFromEvent(e) {
+  const r = xy.getBoundingClientRect();
+  return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / r.height))];
+}
+let xyDrag = null;
+xy.addEventListener('pointerdown', (e) => {
+  if (!selHeads().length) return toast('Seleziona almeno una testa mobile');
+  xy.setPointerCapture(e.pointerId);
+  const [x, y] = xyFromEvent(e);
+  // trascinamento relativo: le teste mantengono la loro distanza reciproca
+  xyDrag = { x, y, start: selHeads().map((i) => [i, engine.fx[i].pan, engine.fx[i].tilt]) };
+  if (xyDrag.start.length === 1) forSelHeads((f) => { f.pan = x; f.tilt = y; });
+});
+xy.addEventListener('pointermove', (e) => {
+  if (!xyDrag) return;
+  const [x, y] = xyFromEvent(e);
+  if (xyDrag.start.length === 1) forSelHeads((f) => { f.pan = x; f.tilt = y; });
+  else {
+    const dx = x - xyDrag.x, dy = y - xyDrag.y;
+    engine.trans = null;
+    for (const [i, p, t] of xyDrag.start) {
+      engine.fx[i].pan = Math.max(0, Math.min(1, p + dx));
+      engine.fx[i].tilt = Math.max(0, Math.min(1, t + dy));
+    }
+    persist();
+  }
+});
+const endDrag = () => (xyDrag = null);
+xy.addEventListener('pointerup', endDrag);
+xy.addEventListener('pointercancel', endDrag);
+
+const POS = [
+  ['Centro', (f) => { f.pan = 0.5; f.tilt = 0.5; }],
+  ['Ventaglio', (f, k, n) => { f.pan = 0.5 + (k / Math.max(1, n - 1) - 0.5) * 0.25; f.tilt = 0.62; }],
+  ['Incrociate', (f, k, n) => { f.pan = 0.5 - (k / Math.max(1, n - 1) - 0.5) * 0.25; f.tilt = 0.62; }],
+  ['Avanti', (f) => { f.pan = 0.5; f.tilt = 0.7; }],
+  ['Indietro', (f) => { f.pan = 0.5; f.tilt = 0.3; }],
+];
+$('#posPresets').replaceChildren(...POS.map(([l, fn]) => h('button', { class: 'btn', onclick: () => forSelHeads(fn) }, l)));
+
+// ---------- LIVE: effetti ----------
+const RATES = [[0.25, '÷4'], [0.5, '÷2'], [1, '×1'], [2, '×2'], [4, '×4']];
+function setMoveFx(t) { engine.move.type = t; activeScene = -1; drawMoveFx(); persist(); }
+function setColorFx(t) { engine.color.type = t; activeScene = -1; drawColorFx(); persist(); }
+function drawMoveFx() {
+  $('#moveFx').replaceChildren(...MOVE_FX.map(([v, l]) =>
+    h('button', { class: 'fx' + (engine.move.type === v ? ' on' : ''), onclick: () => setMoveFx(v) }, l)));
+}
+function drawColorFx() {
+  $('#colorFx').replaceChildren(...COLOR_FX.map(([v, l]) =>
+    h('button', { class: 'fx' + (engine.color.type === v ? ' on' : ''), onclick: () => setColorFx(v) }, l)));
+}
+function toggle(label, get, set) {
+  const i = h('input', { type: 'checkbox' });
+  i.checked = get();
+  i.addEventListener('change', () => { set(i.checked); persist(); });
+  return h('label', { class: 'toggle' }, i, label);
+}
+function drawEffectCtl() {
+  $('#moveCtl').replaceChildren(
+    fader({ label: 'Ampiezza', value: Math.round(engine.move.size * 100), fmt: pct, oninput: (v) => { engine.move.size = v / 100; persist(); } }),
+    h('div', { class: 'ctlrow' }, 'Velocità', seg(RATES, engine.move.rate, (v) => { engine.move.rate = v; persist(); }),
+      toggle('Sfasate', () => engine.move.spread, (v) => (engine.move.spread = v))),
+  );
+  $('#colorCtl').replaceChildren(
+    h('div', { class: 'ctlrow' }, 'Velocità', seg(RATES, engine.color.rate, (v) => { engine.color.rate = v; persist(); }),
+      toggle('Sfasati', () => engine.color.spread, (v) => (engine.color.spread = v))),
+  );
+}
+
+// aggiorna i controlli Live in base alla selezione / scena richiamata
+function syncLive() {
+  const f = engine.fx[sel()[0]];
+  if (f) { fDim.set(Math.round(f.dim * 100)); fStrobe.set(Math.round(f.strobe * 100)); }
+  fMaster.set(Math.round(engine.master * 100));
+  drawSwatches();
+  drawMoveFx();
+  drawColorFx();
+  drawEffectCtl();
+}
+
+// ---------- SCENE ----------
+let editScenes = false;
+function sceneColors(s) {
+  return s.fx.map((f) => rgbToHex(f.r * f.dim, f.g * f.dim, f.b * f.dim));
+}
+function recall(i) {
+  const s = cfg.scenes[i];
+  if (!s) return;
+  engine.apply(s.snap, cfg.fade);
+  activeScene = i;
+  lastScene = i;
+  syncLive();
+  drawScenes();
+  persist();
+}
+// sovrascrive la scena con le luci come sono adesso (nome e gruppo restano)
+function updateScene(i) {
+  const s = cfg.scenes[i];
+  if (!s || !confirm(`Sostituire "${s.name}" con le luci come sono adesso?`)) return;
+  s.snap = engine.snapshot();
+  activeScene = i;
+  persist();
+  drawScenes();
+  toast(`Scena "${s.name}" aggiornata`);
+}
+function drawUpdateBtn() {
+  const b = $('#updateScene');
+  const s = cfg.scenes[lastScene];
+  b.hidden = !s;
+  if (s) b.textContent = `⟳ Aggiorna "${s.name}"`;
+}
+function drawFavs() {
+  const favs = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.fav);
+  $('#favs').replaceChildren(...(favs.length ? favs.map(([s, i]) => h('button', {
+    class: 'fav' + (i === activeScene ? ' on' : ''),
+    style: `--g:linear-gradient(135deg,${sceneColors(s.snap).join(',')})`,
+    onclick: () => { stopShow(); recall(i); },
+  }, h('span', {}, s.name))) : [h('div', { class: 'empty' }, 'Nessuna preferita: vai in Scene → Modifica e tocca ☆ sulle scene che usi di più.')]));
+}
+function drawScenes() {
+  drawUpdateBtn();
+  drawFavs();
+  if (typeof drawQuizMap === 'function' && $('#tab-quiz').classList.contains('on')) drawQuizMap();
+  const list = $('#scenes');
+  if (!cfg.scenes.length) {
+    list.replaceChildren(h('div', { class: 'empty' }, 'Nessuna scena salvata. Prepara le luci nella pagina Live e premi "Salva scena attuale".'));
+    return;
+  }
+  const btn = (s, i) => {
+    const cols = sceneColors(s.snap);
+    const fxName = [MOVE_FX.find((m) => m[0] === s.snap.move.type)?.[1], COLOR_FX.find((c) => c[0] === s.snap.color.type)?.[1]]
+      .filter((x) => x && x !== 'Fermo' && x !== 'Fisso').join(' · ');
+    return h('button', {
+      class: 'scene' + (i === activeScene ? ' on' : ''),
+      style: `--g:linear-gradient(135deg,${cols.join(',')})`,
+      onclick: () => {
+        if (editScenes) {
+          const name = prompt('Nome della scena', s.name);
+          if (name) { s.name = name; persist(); drawScenes(); }
+        } else recall(i);
+      },
+    },
+    s.name,
+    h('small', {}, fxName || 'statica'),
+    h('div', { class: 'bar', style: `background:linear-gradient(90deg,${cols.join(',')})` }),
+    editScenes && h('button', {
+      class: 'del',
+      onclick: (e) => {
+        e.stopPropagation();
+        if (confirm(`Eliminare la scena "${s.name}"?`)) {
+          cfg.scenes.splice(i, 1);
+          activeScene = lastScene = -1;
+          persist();
+          drawScenes();
+        }
+      },
+    }, '✕'),
+    editScenes && h('button', {
+      class: 'star' + (s.fav ? ' on' : ''), title: 'Preferita (compare nella pagina Live)',
+      onclick: (e) => { e.stopPropagation(); s.fav = !s.fav; persist(); drawScenes(); },
+    }, s.fav ? '★' : '☆'),
+    editScenes && h('button', {
+      class: 'upd', title: 'Sostituisci con le luci attuali',
+      onclick: (e) => { e.stopPropagation(); updateScene(i); },
+    }, '⟳'));
+  };
+  const known = GROUPS.map(([g]) => g);
+  list.replaceChildren(...GROUPS.flatMap(([g, label]) => {
+    const items = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => (known.includes(s.group) ? s.group : 'mie') === g);
+    if (!items.length) return [];
+    return [h('div', { class: 'scene-group' }, label, h('small', {}, String(items.length))), ...items.map(([s, i]) => btn(s, i))];
+  }));
+}
+$('#saveScene').onclick = () => {
+  const name = prompt('Nome della scena', `Scena ${cfg.scenes.length + 1}`);
+  if (!name) return;
+  cfg.scenes.push({ name, group: 'mie', snap: engine.snapshot() });
+  activeScene = lastScene = cfg.scenes.length - 1;
+  persist();
+  drawScenes();
+  toast(`Scena "${name}" salvata`);
+};
+$('#updateScene').onclick = () => updateScene(lastScene);
+$('#editScenes').onclick = () => {
+  editScenes = !editScenes;
+  $('#editScenes').textContent = editScenes ? 'Fine' : 'Modifica';
+  $('#editScenes').classList.toggle('on', editScenes);
+  drawScenes();
+};
+$('#fadeCtl').replaceChildren(fader({
+  label: 'Dissolvenza tra le scene', min: 0, max: 10, step: 0.1, value: cfg.fade,
+  fmt: (v) => (v ? v.toFixed(1) + ' s' : 'istantaneo'), oninput: (v) => { cfg.fade = v; persist(); },
+}));
+$('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia ogni',
+  seg([[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti',
+  toggle('A caso', () => cfg.seqRandom, (v) => (cfg.seqRandom = v))));
+$('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene',
+  seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori' && g !== 'quiz')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
+const seqList = () => cfg.scenes.map((s, i) => [s, i])
+  .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup)).map(([, i]) => i);
+function seqNext() {
+  const list = seqList();
+  if (!list.length) return;
+  let next;
+  if (cfg.seqRandom && list.length > 1) {
+    const others = list.filter((i) => i !== activeScene);
+    next = others[Math.floor(Math.random() * others.length)];
+  } else next = list[(list.indexOf(activeScene) + 1) % list.length];
+  recall(next);
+}
+function setSeq(on) {
+  if (on && seqList().length < 2) return toast('Servono almeno 2 scene in questo gruppo');
+  seq.on = on;
+  seq.last = Math.floor(engine.phase / cfg.seqBeats);
+  $('#seqToggle').textContent = seq.on ? '■ Ferma' : '▶ Avvia';
+  $('#seqToggle').classList.toggle('on', seq.on);
+  if (on) { stopShow(); seqNext(); }
+}
+$('#seqToggle').onclick = () => setSeq(!seq.on);
+
+// ---------- TEST CANALI ----------
+let testFx = 0;
+function drawTest() {
+  $('#testSel').replaceChildren(...cfg.patch.map((p, i) =>
+    h('button', { class: 'chip' + (i === testFx ? ' on' : ''), onclick: () => { testFx = i; drawTest(); } }, `${p.name} (${p.address})`)));
+  const base = cfg.patch[testFx].address;
+  $('#testFaders').replaceChildren(...profileOf(testFx).channels.map((c, k) => {
+    const ch = base + k;
+    const val = h('div', { class: 'val' }, String(overrides.has(ch) ? overrides.get(ch) : universe.get(ch)));
+    const inp = h('input', { type: 'range', min: 0, max: 255, value: overrides.has(ch) ? overrides.get(ch) : universe.get(ch) });
+    const box = h('div', { class: 'vf' + (overrides.has(ch) ? ' active' : '') },
+      h('div', { class: 'ch' }, `CH ${k + 1} · DMX ${ch}`), val, inp, h('div', { class: 'role' }, ROLES[c.role] || c.role));
+    const upd = () => { inp.style.setProperty('--p', (inp.value / 255) * 100 + '%'); val.textContent = inp.value; };
+    upd();
+    inp.addEventListener('input', () => { overrides.set(ch, +inp.value); box.classList.add('active'); upd(); });
+    return box;
+  }));
+}
+$('#testRelease').onclick = () => { overrides.clear(); drawTest(); toast('Controllo restituito alla pagina Live'); };
+$('#resetHeads').onclick = () => {
+  const chans = [];
+  cfg.patch.forEach((p, i) => profileOf(i).channels.forEach((c, k) => { if (c.role === 'reset') chans.push(p.address + k); }));
+  if (!chans.length) return toast('Nessun canale "Reset" nel profilo');
+  chans.forEach((ch) => overrides.set(ch, 255));
+  toast('Reset in corso… (5 secondi)');
+  setTimeout(() => { chans.forEach((ch) => overrides.delete(ch)); if ($('#tab-test').classList.contains('on')) drawTest(); }, 5000);
+};
+
+// ---------- IMPOSTAZIONI: uscita ----------
+function updatePill() {
+  const pill = $('#outPill');
+  pill.classList.remove('ok', 'bad');
+  if (!output) { $('#outLabel').textContent = 'Simulatore'; }
+  else if (output.error) { pill.classList.add('bad'); $('#outLabel').textContent = 'Errore USB'; }
+  else if (output.running) { pill.classList.add('ok'); $('#outLabel').textContent = `${output.label} · ${output.fps} fps`; }
+  else { $('#outLabel').textContent = 'Disconnesso'; }
+}
+const OUT_CLASS = { serial: WebSerialOutput, usb: WebUsbFtdiOutput };
+// device: cavo già autorizzato (riconnessione automatica); senza, il browser chiede quale cavo usare
+async function useOutput(kind, device = null) {
+  if (output) { await output.disconnect(); output = null; }
+  releaseWake();
+  if (kind === 'sim') { cfg.output = 'sim'; persist(); drawOuts(); updatePill(); return; }
+  const o = new OUT_CLASS[kind](universe);
+  o.onchange = () => {
+    updatePill();
+    if (o.error) { toast('Errore: ' + o.error); drawOuts(); }
+  };
+  try {
+    await o.connect(device);
+    output = o;
+    cfg.output = kind;
+    persist();
+    requestWake();
+    toast('Cavo DMX collegato ✓');
+  } catch (e) {
+    if (e.name !== 'NotFoundError') toast('Connessione non riuscita: ' + (e.message || e));
+  }
+  drawOuts();
+  updatePill();
+}
+// All'avvio (e quando si inserisce il cavo) ricollega da solo il cavo usato l'ultima volta.
+let autoBusy = false;
+async function autoConnect() {
+  const kind = cfg.output;
+  const C = OUT_CLASS[kind];
+  if (!C || !C.supported() || autoBusy || (output?.running && !output.error)) return;
+  autoBusy = true;
+  try {
+    const dev = await C.known();
+    if (dev) await useOutput(kind, dev);
+  } catch {}
+  autoBusy = false;
+}
+navigator.usb?.addEventListener('connect', () => setTimeout(autoConnect, 500));
+navigator.serial?.addEventListener('connect', () => setTimeout(autoConnect, 500));
+navigator.usb?.addEventListener('disconnect', () => { if (output instanceof WebUsbFtdiOutput) { output.running = false; output.error = 'cavo scollegato'; updatePill(); } });
+function drawOuts() {
+  const cur = !output ? 'sim' : output instanceof WebSerialOutput ? 'serial' : 'usb';
+  const opts = [
+    ['sim', 'Simulatore', 'Solo anteprima sullo schermo, nessun cavo.', true],
+    ['serial', 'USB · Computer', 'Windows o Mac, con Chrome o Edge.', WebSerialOutput.supported()],
+    ['usb', 'USB · Tablet Android', 'Cavo USB‑C collegato al tablet, con Chrome.', WebUsbFtdiOutput.supported()],
+  ];
+  $('#outs').replaceChildren(...opts.map(([k, t, d, ok]) =>
+    h('button', { class: 'out' + (k === cur ? ' on' : ''), disabled: !ok, onclick: () => useOutput(k) },
+      h('b', {}, t), h('small', {}, ok ? d : 'Non disponibile in questo browser'))));
+  $('#outHint').textContent = WebSerialOutput.supported() || WebUsbFtdiOutput.supported()
+    ? 'Collega il cavo, poi tocca il tipo di uscita e scegli il cavo (FT232R / DSD TECH) dalla finestra che compare.'
+    : 'Questo browser non può usare il cavo USB: apri la pagina con Google Chrome o Microsoft Edge.';
+}
+$('#outPill').onclick = () => document.querySelector('.tabs button[data-tab=setup]').click();
+
+// schermo sempre acceso finché l'app è aperta (se si spegne, Chrome rallenta l'invio al cavo)
+let wake = null;
+async function requestWake() {
+  if (wake && !wake.released) return;
+  try { wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function releaseWake() {}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') requestWake(); });
+document.addEventListener('pointerdown', () => requestWake(), { capture: true });
+requestWake();
+
+// avviso grande se il cavo si stacca (o non è collegato) mentre l'uscita scelta è il cavo
+let cableWasLost = false;
+const cableLost = () => cfg.output !== 'sim' && !(output && output.running && !output.error);
+function checkCable() {
+  const lost = cableLost();
+  $('#cableAlert').hidden = !lost;
+  if (lost && !cableWasLost && navigator.userActivation?.hasBeenActive) { try { navigator.vibrate?.([400, 150, 400, 150, 400]); } catch {} }
+  if (!lost && cableWasLost) toast('Cavo DMX ricollegato ✓');
+  cableWasLost = lost;
+}
+$('#cableRetry').onclick = async () => { await autoConnect(); if (cableLost()) useOutput(cfg.output); };
+$('#cableSim').onclick = () => useOutput('sim');
+setTimeout(() => setInterval(checkCable, 700), 2500); // all'avvio lascia il tempo di ricollegarsi
+
+// ---------- IMPOSTAZIONI: patch e profilo ----------
+const chCount = (i) => profileOf(i).channels.length;
+function drawPatch() {
+  $('#patch').replaceChildren(h('table', { class: 'tbl' },
+    h('tr', {}, h('th', {}, 'Nome'), h('th', {}, 'Tipo'), h('th', {}, 'Indirizzo'), h('th', {}, 'Canali'), h('th', {}, 'Inverti pan'), h('th', {}, 'Inverti tilt')),
+    ...cfg.patch.map((p, i) => {
+      const used = chCount(i);
+      const name = h('input', { type: 'text', value: p.name });
+      name.addEventListener('change', () => { p.name = name.value || p.name; persist(); drawSel(); drawTest(); });
+      const addr = h('input', { type: 'number', min: 1, max: 512 - used + 1, value: p.address });
+      addr.addEventListener('change', () => { p.address = Math.max(1, Math.min(512 - used + 1, +addr.value || 1)); persist(); drawPatch(); checkOverlap(); });
+      let ip = '', it = '';
+      if (isHead(i)) {
+        ip = h('input', { type: 'checkbox' }); ip.checked = p.invertPan;
+        ip.addEventListener('change', () => { p.invertPan = ip.checked; persist(); });
+        it = h('input', { type: 'checkbox' }); it.checked = p.invertTilt;
+        it.addEventListener('change', () => { p.invertTilt = it.checked; persist(); });
+      }
+      return h('tr', {}, h('td', {}, name), h('td', {}, TYPES[p.type]?.label || p.type), h('td', {}, addr),
+        h('td', {}, `${p.address}–${p.address + used - 1}`), h('td', {}, ip), h('td', {}, it));
+    })));
+}
+function checkOverlap() {
+  const s = cfg.patch.map((p, i) => [p, chCount(i)]).sort((a, b) => a[0].address - b[0].address);
+  for (let i = 1; i < s.length; i++)
+    if (s[i][0].address < s[i - 1][0].address + s[i - 1][1]) return toast(`Attenzione: ${s[i - 1][0].name} e ${s[i][0].name} si sovrappongono`);
+}
+function drawProfile() {
+  $('#profileName').textContent = 'cosa fa ogni canale';
+  const types = Object.keys(TYPES).filter((t) => cfg.patch.some((p) => p.type === t));
+  $('#profile').replaceChildren(...types.map((type) => {
+    const prof = cfg.profiles[type];
+    const changed = () => { persist(); drawProfile(); drawPatch(); checkOverlap(); if ($('#tab-test').classList.contains('on')) drawTest(); };
+    const rows = prof.channels.map((c, k) => {
+      const s = h('select', {}, ...Object.entries(ROLES).map(([v, l]) => h('option', { value: v, selected: v === c.role }, l)));
+      s.addEventListener('change', () => { c.role = s.value; persist(); });
+      const d = h('input', { type: 'number', min: 0, max: 255, value: c.def });
+      d.addEventListener('change', () => { c.def = Math.max(0, Math.min(255, +d.value || 0)); persist(); });
+      const del = h('button', { class: 'btn sm', title: 'Togli canale', onclick: () => { if (prof.channels.length > 1) { prof.channels.splice(k, 1); changed(); } } }, '−');
+      return h('tr', {}, h('td', {}, String(k + 1)), h('td', {}, s), h('td', {}, d), h('td', {}, del));
+    });
+    const add = h('button', { class: 'btn', onclick: () => { prof.channels.push({ role: 'none', def: 0 }); changed(); } }, '+ Aggiungi canale');
+    return h('div', { class: 'prof' },
+      h('h4', {}, `${TYPES[type].plural} · ${prof.name} · ${prof.channels.length} canali`),
+      h('table', { class: 'tbl' }, h('tr', {}, h('th', {}, 'CH'), h('th', {}, 'Funzione'), h('th', {}, 'Valore di riposo'), h('th', {}, '')), ...rows),
+      add);
+  }));
+}
+
+// ---------- IMPOSTAZIONI: centro pista (calibrazione teste) ----------
+let calib = null; // null | indice testa | 'all'
+function drawCalib() {
+  const heads = cfg.patch.map((p, i) => i).filter(isHead);
+  const target = typeof calib === 'number' ? [calib] : calib === 'all' ? heads : [];
+  const nudge = (dx, dy) => {
+    for (const i of target) {
+      const p = cfg.patch[i];
+      p.panOff = Math.max(-0.5, Math.min(0.5, (p.panOff || 0) + dx));
+      p.tiltOff = Math.max(-0.5, Math.min(0.5, (p.tiltOff || 0) + dy));
+    }
+    persist();
+    drawCalibInfo();
+  };
+  // pad a dito: si trascina in modo relativo (il punto non salta dove tocchi); "Passo fine" = 5 volte più lento
+  const pad = h('div', { class: 'xy calib-xy' + (target.length ? '' : ' off') }, h('div', { class: 'xy-cross' }));
+  calibDots = heads.map((i) => {
+    const d = h('div', { class: 'pt' + (target.includes(i) ? '' : ' dim') }, String(heads.indexOf(i) + 1));
+    pad.append(d);
+    return [i, d];
+  });
+  let pd = null;
+  pad.addEventListener('pointerdown', (e) => {
+    if (!target.length) return toast('Scegli prima una testa');
+    pad.setPointerCapture(e.pointerId);
+    pd = { x: e.clientX, y: e.clientY, start: target.map((i) => [i, cfg.patch[i].panOff || 0, cfg.patch[i].tiltOff || 0]) };
+  });
+  pad.addEventListener('pointermove', (e) => {
+    if (!pd) return;
+    const r = pad.getBoundingClientRect();
+    const k = fine ? 0.2 : 1;
+    const dx = ((e.clientX - pd.x) / r.width) * k, dy = (-(e.clientY - pd.y) / r.height) * k;
+    for (const [i, p0, t0] of pd.start) {
+      cfg.patch[i].panOff = Math.max(-0.5, Math.min(0.5, p0 + dx));
+      cfg.patch[i].tiltOff = Math.max(-0.5, Math.min(0.5, t0 + dy));
+    }
+    drawCalibInfo();
+  });
+  ['pointerup', 'pointercancel'].forEach((ev) => pad.addEventListener(ev, () => { if (pd) { pd = null; persist(); } }));
+  // tenendo premuto la freccia, continua a spostare
+  const arrow = (label, dx, dy) => {
+    const b = h('button', { class: 'btn arrow', disabled: !target.length }, label);
+    let timer = null;
+    const stop = () => { clearTimeout(timer); timer = null; };
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const step = () => { nudge(dx, dy); timer = setTimeout(step, timer ? 60 : 400); };
+      step();
+    });
+    ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => b.addEventListener(ev, stop));
+    return b;
+  };
+  const fine = $('#calib')?.dataset.fine === '1';
+  const st = fine ? 0.002 : 0.01;
+  $('#calib').replaceChildren(
+    h('div', { class: 'chips' },
+      ...heads.map((i) => h('button', { class: 'chip' + (calib === i ? ' on' : ''), onclick: () => { calib = calib === i ? null : i; drawCalib(); } }, cfg.patch[i].name)),
+      h('button', { class: 'chip' + (calib === 'all' ? ' on' : ''), onclick: () => { calib = calib === 'all' ? null : 'all'; drawCalib(); } }, 'Tutte')),
+    h('div', { class: 'calib-wrap' }, pad, h('div', { class: 'calib-pad' },
+      h('span'), arrow('▲', 0, st), h('span'),
+      arrow('◀', -st, 0), h('div', { class: 'calib-info', id: 'calibInfo' }), arrow('▶', st, 0),
+      h('span'), arrow('▼', 0, -st), h('span'))),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn' + (fine ? ' on' : ''), onclick: () => { $('#calib').dataset.fine = fine ? '0' : '1'; drawCalib(); } }, fine ? 'Passo fine ✓' : 'Passo fine'),
+      h('button', { class: 'btn', disabled: !target.length, onclick: () => {
+        target.forEach((i) => { cfg.patch[i].panOff = 0; cfg.patch[i].tiltOff = 0; }); persist(); drawCalibInfo();
+      } }, 'Azzera'),
+      h('button', { class: 'btn primary', disabled: calib === null, onclick: () => { calib = null; drawCalib(); toast('Centro salvato'); } }, 'Fatto')));
+  drawCalibInfo();
+}
+let calibDots = [];
+function drawCalibInfo() {
+  // punti nel pad: centro del pad = nessuno spostamento
+  for (const [i, d] of calibDots) {
+    const p = cfg.patch[i];
+    d.style.left = (0.5 + (p.panOff || 0)) * 100 + '%';
+    d.style.top = (0.5 - (p.tiltOff || 0)) * 100 + '%';
+    d.style.background = '#ffffff';
+  }
+  const el = $('#calibInfo');
+  if (!el) return;
+  if (calib === null) { el.textContent = 'scegli una testa'; return; }
+  if (calib === 'all') { el.textContent = 'tutte insieme'; return; }
+  const p = cfg.patch[calib];
+  const f = (v) => (v >= 0 ? '+' : '') + ((v || 0) * 100).toFixed(1);
+  el.textContent = `pan ${f(p.panOff)} · tilt ${f(p.tiltOff)}`;
+}
+// in calibrazione: la testa scelta bianca al centro, le altre teste spente, PAR abbassati
+function calibOut(out) {
+  if (calib === null) return out;
+  return out.map((o, i) => {
+    if (!isHead(i)) return { ...o, dim: o.dim * 0.25 };
+    if (calib === 'all' || calib === i) return { ...o, pan: 0.5, tilt: 0.5, dim: 1, strobe: 0, r: 1, g: 1, b: 1 };
+    return { ...o, dim: 0 };
+  });
+}
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+  if (b.dataset.tab !== 'setup' && calib !== null) { calib = null; drawCalib(); }
+}));
+
+// ---------- backup ----------
+$('#exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify({ ...cfg, bpm: engine.bpm }, null, 2)], { type: 'application/json' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: 'luci-dmx-config.json' });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('#importFile').addEventListener('change', async (e) => {
+  try {
+    const data = JSON.parse(await e.target.files[0].text());
+    if (!data.patch || !(data.profiles || data.profile)) throw new Error('file non valido');
+    store.save(data);
+    location.reload();
+  } catch (err) { toast('Importazione fallita: ' + err.message); }
+});
+$('#resetAll').onclick = () => {
+  if (!confirm('Ripristinare indirizzi, profilo canali e cancellare tutte le scene?')) return;
+  store.save({});
+  location.reload();
+};
+
+// ---------- schermo: tema e luminosità ----------
+const THEMES = [['viola', 'Viola'], ['natale', '🎄 Natale'], ['notte', 'Rosso notte']];
+function applyScreen() {
+  document.documentElement.dataset.theme = cfg.theme;
+  $('#screenDim').style.opacity = String((1 - cfg.bright) * 0.85);
+  $('#brightBtn').textContent = cfg.bright > 0.8 ? '☀' : cfg.bright > 0.45 ? '◐' : '☾';
+}
+$('#screenCtl').replaceChildren(
+  h('div', { class: 'ctlrow' }, 'Tema', seg(THEMES, cfg.theme, (v) => { cfg.theme = v; applyScreen(); persist(); })),
+  fader({ label: 'Luminosità schermo (in sala buia abbassala)', min: 20, max: 100, value: Math.round(cfg.bright * 100), fmt: pct,
+    oninput: (v) => { cfg.bright = v / 100; applyScreen(); persist(); } }));
+$('#brightBtn').onclick = () => {
+  cfg.bright = cfg.bright > 0.8 ? 0.6 : cfg.bright > 0.45 ? 0.35 : 1;
+  applyScreen();
+  persist();
+  toast('Luminosità schermo ' + Math.round(cfg.bright * 100) + '%');
+};
+applyScreen();
+
+// ---------- spettacoli ----------
+const player = new ShowPlayer({
+  recallByName: (name, fade) => {
+    const i = cfg.scenes.findIndex((s) => s.name === name);
+    if (i < 0) return;
+    const f = cfg.fade;
+    cfg.fade = fade;
+    recall(i);
+    cfg.fade = f;
+  },
+  onEnd: () => { showBump = null; $('#countdown').hidden = true; drawShows(); },
+});
+function stopShow() { player.stop(); }
+function drawShows() {
+  $('#shows').replaceChildren(...SHOWS.map((sh) => h('button', {
+    class: 'show' + (player.show === sh ? ' on' : ''),
+    onclick: () => {
+      if (player.show === sh) { stopShow(); return; }
+      if (seq.on) setSeq(false);
+      engine.blackout = false;
+      $('#blackout').classList.remove('on');
+      player.start(sh);
+      drawShows();
+    },
+  }, h('i', {}, sh.icon), h('b', {}, sh.name), h('small', {}, player.show === sh ? 'tocca per fermare' : sh.note))));
+}
+
+// ---------- QUIZ: luci sincronizzate con Il Cervellone ----------
+const quiz = new QuizLink();
+let quizMoment = null; // momento attuale del gioco
+let quizFlash = null; // { rgb:[r,g,b], until, strobe } lampo sopra la scena
+let quizBuzzed = null;
+const quizScene = (key) => {
+  const def = MOMENTS.find((m) => m[0] === key)?.[2];
+  return cfg.quiz.map[key] ?? def;
+};
+const hexRgb = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? hexToRgb(c) : [1, 1, 1]);
+function quizFlashFor(rgb, secs, strobe = 0) { quizFlash = { rgb, until: performance.now() / 1000 + secs, strobe }; }
+// applica la scena del momento (solo se "Luci quiz" è acceso, oppure per prova)
+function quizCue(key, force = false) {
+  if (!cfg.quiz.on && !force) return;
+  const name = quizScene(key);
+  const i = cfg.scenes.findIndex((s) => s.name === name);
+  if (i < 0) return;
+  if (seq.on) setSeq(false);
+  stopShow();
+  engine.blackout = false;
+  $('#blackout').classList.remove('on');
+  const f = cfg.fade;
+  cfg.fade = cfg.quiz.fade;
+  recall(i);
+  cfg.fade = f;
+}
+quiz.onState = (st) => {
+  const m = momentOf(st.phase);
+  const changed = m !== quizMoment;
+  quizMoment = m;
+  if (changed && m) quizCue(m);
+  if (cfg.quiz.on) {
+    // prenotazione: lampo col colore della squadra
+    if (typeof st.buzzed === 'number' && st.buzzed !== quizBuzzed && cfg.quiz.buzzFlash)
+      quizFlashFor(hexRgb(st.teams?.[st.buzzed]?.color), 0.9);
+    // risposta svelata: verde se almeno una squadra ha indovinato, rosso se no
+    if (changed && m === 'risposta' && cfg.quiz.answerFlash && st.result) {
+      const res = Object.values(st.result).filter((r) => r && !r.arcade);
+      if (res.length) quizFlashFor(res.some((r) => r.correct) ? [0, 1, 0.15] : [1, 0, 0], 1.4, 0.35);
+    }
+  }
+  quizBuzzed = typeof st.buzzed === 'number' ? st.buzzed : null;
+  drawQuizStatus();
+  drawQuizMap();
+};
+quiz.onStatus = () => drawQuizStatus();
+// sopra la scena: luce più bassa durante le domande, lampi, battito degli ultimi secondi
+function quizOut(out, t) {
+  if (!cfg.quiz.on || quiz.status !== 'ok') { quizFlash = null; return out; }
+  const now = performance.now() / 1000;
+  if (quizFlash && now < quizFlash.until) {
+    const [r, g, b] = quizFlash.rgb;
+    return out.map((o) => ({ ...o, dim: 1, r, g, b, strobe: quizFlash.strobe }));
+  }
+  quizFlash = null;
+  if (quizMoment !== 'domanda' && quizMoment !== 'prenotazione') return out;
+  let res = out.map((o) => ({ ...o, dim: o.dim * cfg.quiz.level }));
+  const rem = quiz.remaining();
+  if (cfg.quiz.tick && rem != null && rem > 0 && rem <= 5) {
+    // battito che accelera: 1 al secondo, poi 2, poi 4 negli ultimi istanti
+    const rate = rem <= 1.5 ? 4 : rem <= 3 ? 2 : 1;
+    if (((5 - rem) * rate) % 1 < 0.18) res = res.map((o, i) => (isHead(i) ? o : { ...o, dim: 1, r: 1, g: 1, b: 1, strobe: 0 }));
+  }
+  return res;
+}
+const PHASE_NAMES = { lobby: 'attesa', intro: 'presentazione manche', ready: 'domanda in arrivo', running: 'domanda in corso',
+  collect: 'raccolta risposte', paused: 'prenotazione', reveal: 'risposta svelata', board: 'classifica', drum: 'rullo di tamburi', final: 'vincitore' };
+function quizBase() {
+  const u = (cfg.quiz.url || '').trim();
+  if (u) return /^https?:\/\//.test(u) ? u : 'http://' + u;
+  return /^\/luci(\/|$)/.test(location.pathname) ? location.origin : '';
+}
+function quizConnect() {
+  const base = quizBase();
+  if (base.startsWith('http:') && location.protocol === 'https:') { quiz.close(); drawQuizStatus('mixed'); return; }
+  quiz.connect(base);
+  drawQuizStatus();
+}
+function drawQuizStatus(extra) {
+  const st = quiz.status;
+  $('#quizDot').className = 'qdot' + (st === 'ok' ? (cfg.quiz.on ? ' on' : ' ok') : st === 'off' ? '' : ' bad');
+  const ph = quiz.state?.phase;
+  const msg = extra === 'mixed' ? ['bad', 'Da questo indirizzo internet non si può parlare col Mac: apri le luci dal Cervellone (vedi sotto).']
+    : st === 'ok' ? ['ok', `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
+    : st === 'connecting' ? ['wait', 'Cerco il Cervellone… (è acceso sul Mac?)']
+    : st === 'error' ? ['bad', 'Cervellone non raggiungibile']
+    : ['', 'Non collegato: apri le luci dal Cervellone (vedi "Collegamento").'];
+  $('#quizStatus').className = 'quiz-status ' + msg[0];
+  $('#quizStatus').textContent = msg[1];
+  const tg = $('#quizToggle');
+  tg.textContent = cfg.quiz.on ? '■ Luci quiz ACCESE · tocca per comandare a mano' : '▶ Accendi luci quiz';
+  tg.classList.toggle('on', cfg.quiz.on);
+}
+$('#quizToggle').onclick = () => {
+  cfg.quiz.on = !cfg.quiz.on;
+  persist();
+  drawQuizStatus();
+  if (cfg.quiz.on) {
+    if (quiz.status !== 'ok') toast('Luci quiz accese: partono appena il Cervellone è collegato');
+    quizMoment = momentOf(quiz.state?.phase);
+    if (quizMoment) quizCue(quizMoment);
+  } else toast('Luci quiz spente: comandi tu');
+};
+$('#quizLevel').replaceChildren(fader({
+  label: 'Luminosità durante le domande (per il proiettore)', min: 10, max: 100, value: Math.round(cfg.quiz.level * 100), fmt: pct,
+  oninput: (v) => { cfg.quiz.level = v / 100; persist(); },
+}), fader({
+  label: 'Dissolvenza tra i momenti', min: 0, max: 5, step: 0.1, value: cfg.quiz.fade, fmt: (v) => (v ? v.toFixed(1) + ' s' : 'istantaneo'),
+  oninput: (v) => { cfg.quiz.fade = v; persist(); },
+}));
+$('#quizFx').replaceChildren(h('div', { class: 'ctlrow quiz-fx' },
+  toggle('Lampo col colore della squadra che si prenota', () => cfg.quiz.buzzFlash, (v) => (cfg.quiz.buzzFlash = v)),
+  toggle('Lampo verde / rosso alla risposta', () => cfg.quiz.answerFlash, (v) => (cfg.quiz.answerFlash = v)),
+  toggle('Battito negli ultimi 5 secondi', () => cfg.quiz.tick, (v) => (cfg.quiz.tick = v))));
+function drawQuizMap() {
+  const names = cfg.scenes.map((s) => s.name);
+  $('#quizMap').replaceChildren(...MOMENTS.map(([key, label]) => {
+    const cur = quizScene(key);
+    const sel = h('select', {}, h('option', { value: '' }, '— nessuna (non cambiare) —'),
+      ...names.map((n) => h('option', { value: n, selected: n === cur }, n)));
+    sel.addEventListener('change', () => { cfg.quiz.map[key] = sel.value; persist(); });
+    return h('div', { class: 'qrow' + (key === quizMoment ? ' on' : '') },
+      h('b', {}, label), sel,
+      h('button', { class: 'btn sm', title: 'Prova', onclick: () => quizCue(key, true) }, '▶'));
+  }));
+}
+function drawQuizHow() {
+  const here = location.pathname.startsWith('/luci');
+  const urlIn = h('input', { type: 'text', placeholder: here ? location.host + ' (automatico)' : 'es. 192.168.1.61:3000', value: cfg.quiz.url });
+  urlIn.addEventListener('change', () => { cfg.quiz.url = urlIn.value.trim(); persist(); quizConnect(); });
+  $('#quizHow').replaceChildren(
+    h('div', { class: 'how' },
+      h('div', {}, h('b', {}, '🖥 Cavo DMX sul Mac (consigliato)'),
+        h('ol', {}, h('li', {}, 'Avvia Il Cervellone come sempre.'),
+          h('li', {}, 'Collega il cavo DMX al Mac.'),
+          h('li', {}, 'In Chrome sul Mac apri una nuova finestra su ', h('code', {}, 'localhost:3000/luci/')),
+          h('li', {}, 'Impostazioni → Uscita DMX → "USB · Computer" e scegli il cavo.'),
+          h('li', {}, 'Torna qui e premi "Accendi luci quiz".'))),
+      h('div', {}, h('b', {}, '📱 Cavo DMX sul tablet'),
+        h('ol', {}, h('li', {}, 'Tablet sullo stesso Wi‑Fi del Mac.'),
+          h('li', {}, 'In Chrome sul tablet apri ', h('code', {}, 'chrome://flags'), ', cerca "insecure origins" e aggiungi ', h('code', {}, 'http://IP-DEL-MAC:3000'),
+            ' (l\'indirizzo lo scrive la finestra nera del Cervellone), poi Riavvia.'),
+          h('li', {}, 'Apri ', h('code', {}, 'IP-DEL-MAC:3000/luci/'), ', collega il cavo e premi "Accendi luci quiz".')))),
+    h('p', { class: 'hint' }, 'Le luci aperte da un indirizzo nuovo hanno scene e centratura a parte: usa Esporta / Importa configurazione per portarle.'),
+    h('div', { class: 'ctlrow' }, 'Indirizzo del Cervellone', urlIn));
+}
+
+// ---------- ciclo principale ----------
+const stage = new Stage($('#stage'), {
+  // tocco su un faro nel disegno: lo seleziona
+  onPick: (i) => { selected = new Set([i]); drawSel(); syncLive(); },
+  onMove: (i, x, y) => { cfg.patch[i].x = x; cfg.patch[i].y = y; },
+  onMoveEnd: () => persist(),
+});
+function setLayoutEdit(on) {
+  stage.editing = on;
+  $('#stage').style.touchAction = on ? 'none' : '';
+  $('#layoutBtn').textContent = on ? '✓ Fatto' : '✥ Sposta fari';
+  $('#layoutBtn').classList.toggle('on', on);
+  $('#layoutReset').hidden = !on;
+  if (on) toast('Trascina i fari dove sono davvero: in alto = appesi, in basso = a terra');
+}
+$('#layoutBtn').onclick = () => setLayoutEdit(!stage.editing);
+$('#layoutReset').onclick = () => {
+  cfg.patch.forEach((p) => { delete p.x; delete p.y; });
+  defaultLayout(cfg.patch);
+  persist();
+};
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+
+  if (seq.on) {
+    const step = Math.floor(engine.phase / cfg.seqBeats);
+    if (step !== seq.last) { seq.last = step; seqNext(); }
+    $('#seqProg').style.width = ((engine.phase / cfg.seqBeats) % 1) * 100 + '%';
+  } else $('#seqProg').style.width = '0';
+
+  const sh = player.tick(dt);
+  showBump = sh?.bump || null;
+  const cd = $('#countdown');
+  const label = sh ? (sh.count ?? sh.text ?? '') : '';
+  cd.hidden = !label;
+  if (label && cd.textContent !== String(label)) cd.textContent = label;
+  cd.classList.toggle('txt', typeof label === 'string' && label.length > 3);
+
+  const out = bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000));
+  renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
+  // trasmetti solo fino all'ultimo canale usato (+ quelli toccati in Test canali)
+  universe.size = Math.max(...cfg.patch.map((p, i) => p.address + chCount(i) - 1), ...overrides.keys());
+  stage.draw(out, cfg.patch, now / 1000, selected);
+
+  // punti nel pad XY
+  engine.fx.forEach((f, i) => {
+    const p = pts[i];
+    if (!p) return;
+    p.style.left = f.pan * 100 + '%';
+    p.style.top = (1 - f.tilt) * 100 + '%';
+    p.style.background = rgbToHex(f.r, f.g, f.b);
+    p.classList.toggle('dim', !selected.has(i));
+  });
+  requestAnimationFrame(frame);
+}
+
+drawSel();
+syncLive();
+drawScenes();
+drawOuts();
+drawPatch();
+drawProfile();
+drawCalib();
+drawShows();
+micUi();
+drawQuizMap();
+drawQuizHow();
+quizConnect();
+updatePill();
+autoConnect();
+setLocked(cfg.locked);
+requestAnimationFrame(frame);
+
+// file salvati nel tablet: l'app si apre anche senza Wi‑Fi e senza Mac
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

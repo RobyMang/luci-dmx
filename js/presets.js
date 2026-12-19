@@ -2,7 +2,7 @@
 import { hexToRgb, hsv } from './engine.js';
 import { typeOf, mirrorOf } from './fixtures.js';
 
-export const PRESETS_REV = 8;
+export const PRESETS_REV = 9;
 export const GROUPS = [
   ['hollywood', 'Hollywood (set stampa)'],
   ['natale', 'Natale'],
@@ -87,21 +87,22 @@ export function buildPresets(patch) {
     s('Lento da film', 'hollywood', byType([C.magenta, 0.6], [C.rosso, 0.7]), {
       bars: [C.ambra, 0.7], move: { type: 'circle', size: 0.25, rate: 0.12 } }),
 
-    // cena: teste spente (niente fasci negli occhi a tavola), luce calda e ferma
-    s('Discorso', 'hollywood', ({ head, k, n }) => (head ? [C.caldo, k === 0 || k === n - 1 ? 0.7 : 0] : [C.ambra, 0.5]), {
-      bars: [oro, 0.7], pos: (side) => [0.5 - side * 0.25, 0.62] }),
-    s('Cena · antipasti', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.ambra, 0.5]), {
-      bars: [oro, 0.6] }),
-    s('Cena · primi', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosso, 0.45]), {
-      bars: [C.ambra, 0.6] }),
+    // cena con le luci della sala accese: PAR pieni e colori saturi sulla struttura (sennò non si vedono),
+    // teste spente (niente fasci negli occhi a tavola)
+    s('Discorso', 'hollywood', ({ head, k, n }) => (head ? [C.caldo, k === 0 || k === n - 1 ? 0.8 : 0] : C.ambra), {
+      bars: oro, pos: (side) => [0.5 - side * 0.25, 0.62] }),
+    s('Cena · antipasti', 'hollywood', ({ head, k }) => (head ? [oro, 0] : k % 2 ? C.rosso : oro), {
+      bars: oro }),
+    s('Cena · primi', 'hollywood', ({ head, k }) => (head ? [oro, 0] : k % 2 ? oro : C.rosso), {
+      bars: C.rosso }),
     // giochi in sala: PAR e barre chiari e fissi per vedere chi gioca, le teste colorate si muovono piano
     s('Giochi', 'hollywood', ({ head, k }) => (head ? [[C.rosso, C.ambra, C.magenta, abete][k % 4], 0.8] : C.caldo), {
       bars: oro, move: { type: 'circle', size: 0.35, rate: 0.5 } }),
     s('Onda dorata', 'hollywood', ({ head }) => (head ? [oro, 0.8] : oro), { bars: oro, color: { type: 'wave', rate: 1 } }),
     s('Onda di Natale', 'natale', cycle(C.rosso, abete), { bars: C.rosso, color: { type: 'wave', rate: 1 } }),
     s('Onda arcobaleno', 'disco', one(C.bianco), { color: { type: 'rainbow', rate: 2 }, move: { type: 'circle', size: 0.3, rate: 1 } }),
-    s('Dolce', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosa, 0.5]), {
-      bars: [oro, 0.6], color: { type: 'breathe', rate: 0.25 } }),
+    s('Dolce', 'hollywood', ({ head, k }) => (head ? [oro, 0] : k % 2 ? C.viola : C.rosa), {
+      bars: C.rosa }),
 
     // --- Natale ---
     s('Natale classico', 'natale', cycle(C.rosso, abete, C.caldo)),

@@ -74,7 +74,16 @@ if (cfg.barsOff && cfg.patch.some((p) => p.type === 'bar')) {
 for (const s of cfg.scenes) s.group ||= 'mie';
 if (cfg.presetsRev < PRESETS_REV) {
   const names = new Set(cfg.scenes.map((s) => s.name));
-  const fresh = buildPresets(cfg.patch).filter((p) => !names.has(p.name));
+  const all = buildPresets(cfg.patch);
+  // v9: scene della cena più forti (luci della sala accese): aggiornate anche se già presenti
+  if (cfg.presetsRev < 9) {
+    const NEW = ['Discorso', 'Cena · antipasti', 'Cena · primi', 'Dolce'];
+    for (const s of cfg.scenes) {
+      const p = NEW.includes(s.name) && s.preset && all.find((x) => x.name === s.name);
+      if (p) s.snap = p.snap;
+    }
+  }
+  const fresh = all.filter((p) => !names.has(p.name));
   cfg.scenes = [...fresh, ...cfg.scenes];
   cfg.presetsRev = PRESETS_REV;
   store.save({ ...saved, ...cfg });

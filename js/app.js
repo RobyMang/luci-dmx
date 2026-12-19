@@ -33,7 +33,7 @@ if (saved.patch && !saved.patch.some((p) => p.type === 'par')) {
 // v6: schema definitivo (struttura della stampa) -> fari nelle nuove posizioni
 if (saved.patch && (saved.layoutRev ?? 0) < 3) saved.patch.forEach((p) => { delete p.x; delete p.y; });
 // v5: arrivano le 4 barre LED -> aggiunte in fondo (e i fari tornano nelle posizioni del nuovo schema)
-if (saved.patch && !saved.patch.some((p) => p.type === 'bar')) {
+if (saved.patch && !saved.patch.some((p) => p.type === 'bar') && !saved.barsOff && !saved.barsStash) {
   saved.patch = [...saved.patch, ...clone(DEFAULT_PATCH.filter((p) => p.type === 'bar'))];
   saved.patch.forEach((p) => { delete p.x; delete p.y; });
 }
@@ -60,6 +60,15 @@ const cfg = {
   sera: { at: -1, steps: clone(DEFAULT_SERA), ...(saved.sera || {}) },
   quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
 };
+
+// barre LED spente per ora (modello da definire): tolte dall'elenco dei fari e messe da parte.
+// Sono le ultime della lista, quindi teste e PAR mantengono i loro numeri. Si riattivano da Impostazioni.
+cfg.barsOff = saved.barsOff ?? true;
+cfg.barsStash = saved.barsStash || null;
+if (cfg.barsOff && cfg.patch.some((p) => p.type === 'bar')) {
+  cfg.barsStash = cfg.patch.filter((p) => p.type === 'bar');
+  cfg.patch = cfg.patch.filter((p) => p.type !== 'bar');
+}
 
 // scene pronte: aggiunte una volta (quelle già presenti con lo stesso nome non si toccano)
 for (const s of cfg.scenes) s.group ||= 'mie';
@@ -992,6 +1001,18 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 }));
 
 // ---------- backup ----------
+$('#barsBtn').textContent = cfg.barsOff ? 'Barre LED spente: riattivale' : 'Spegni le barre LED';
+$('#barsBtn').onclick = () => {
+  if (!confirm(cfg.barsOff ? 'Riattivare le 4 barre LED? L\'app si ricarica.' : 'Togliere le barre LED dall\'elenco dei fari? L\'app si ricarica.')) return;
+  if (cfg.barsOff) {
+    cfg.patch = [...cfg.patch, ...(cfg.barsStash || clone(DEFAULT_PATCH.filter((p) => p.type === 'bar')))];
+    cfg.barsStash = null;
+  }
+  cfg.barsOff = !cfg.barsOff;
+  clearTimeout(saveTimer);
+  store.save({ ...cfg, bpm: engine.bpm, live: engine.snapshot() });
+  location.reload();
+};
 $('#exportBtn').onclick = () => {
   const blob = new Blob([JSON.stringify({ ...cfg, bpm: engine.bpm }, null, 2)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: 'luci-dmx-config.json' });

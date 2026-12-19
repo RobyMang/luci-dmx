@@ -191,14 +191,13 @@ export class Stage {
       const o = it.o;
       const I = o && Stage.visible(o, t) ? o.dim : 0;
       if (I < 0.01) continue;
-      const phi = (o.tilt - 0.5) * Math.PI * 1.5; // tilt 270°
-      const psi = (o.pan - 0.5) * Math.PI * 3; // pan 540°
-      const dx = Math.sin(phi) * Math.cos(psi);
-      const dy = Math.cos(phi) * (it.hung ? -1 : 1);
-      const dz = Math.sin(phi) * Math.sin(psi);
-      const L = h * 1.25 * (1 + dz * 0.25);
-      const ang = Math.atan2(-dy, dx || 1e-6);
-      const spread = 0.09 + 0.05 * Math.max(0, dz);
+      // pan/tilt 0.5 = il centro tarato in Impostazioni (centro pista): il fascio punta lì,
+      // pan lo gira a destra/sinistra, tilt lo allunga (verso il pubblico) o lo accorcia
+      const cx = w / 2, cy = floorY;
+      const base = Math.atan2(cy - it.y, cx - it.x);
+      const ang = base + Math.max(-1.4, Math.min(1.4, (o.pan - 0.5) * 2.4));
+      const L = Math.hypot(cx - it.x, cy - it.y) * 1.25 * (1 + Math.max(-0.5, Math.min(0.7, (o.tilt - 0.5) * 1.6)));
+      const spread = 0.09;
       const c = col(o);
       const g = ctx.createRadialGradient(it.x, it.y, 0, it.x, it.y, L);
       g.addColorStop(0, `rgba(${c},${0.6 * I})`);

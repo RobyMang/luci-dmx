@@ -124,10 +124,12 @@ if (!cfg.positions) {
   cfg.positions = [
     { name: 'Discorso', link: 'Discorso', p: from('Discorso', [0.5, 0.62]) },
     { name: 'Torta', link: 'Taglio torta', p: from('Taglio torta', [0.5, 0.72]) },
-    { name: 'Pista', link: '', p: headIdx.map(() => [0.5, 0.7]) },
+    { name: 'Pista', link: '', p: headIdx.map(() => [0.5, 0.5]) },
     { name: 'Stampa', link: '', p: headIdx.map(() => [0.5, 0.3]) },
   ];
 }
+// "Pista" = centro tarato (pan/tilt 0.5); la prima versione la metteva più avanti
+for (const pos of cfg.positions) if (pos.name === 'Pista' && pos.p.every(([a, b]) => a === 0.5 && b === 0.7)) pos.p = pos.p.map(() => [0.5, 0.5]);
 // valori delle teste per una posizione salvata (gli altri fari restano come sono)
 const posFx = (pos) => cfg.patch.map((_, i) => {
   const k = headIdx.indexOf(i);

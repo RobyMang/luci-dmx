@@ -400,20 +400,6 @@ body.locked #cableSim { display: none; }
 .how code { color: var(--text); background: #0b0b14; padding: 1px 6px; border-radius: 6px; user-select: all; -webkit-user-select: all; }
 @media (max-width: 640px) { .qrow { grid-template-columns: 1fr auto; } .qrow b { grid-column: 1 / -1; } }
 
-/* ---------- scaletta della serata ---------- */
-.sera { margin-top: 12px; margin-bottom: 12px; }
-.sera h3 { display: flex; align-items: center; justify-content: space-between; }
-.sera-go { display: grid; grid-template-columns: 72px 1fr; gap: 10px; }
-.sera-next { min-height: 76px; text-align: left; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #fff; border-color: transparent; }
-.sera-next small { display: block; font-weight: 600; font-size: 13px; }
-.sera-next b { font-size: 22px; }
-.sera button:disabled, #prova button:disabled { opacity: .35; }
-.sera-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.sera-list .done { opacity: .5; }
-.sera-row { display: grid; grid-template-columns: 1fr 1fr auto auto auto; gap: 8px; margin-bottom: 8px; }
-.sera-row input, .sera-row select { width: 100%; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px; }
-body.locked #seraEdit { display: none; }
-@media (max-width: 640px) { .sera-row { grid-template-columns: 1fr auto auto auto; } .sera-row input { grid-column: 1 / -1; } }
 
 /* ---------- prova fari ---------- */
 .prova-now { display: grid; gap: 4px; margin-bottom: 12px; }
@@ -426,10 +412,10 @@ body.locked #seraEdit { display: none; }
 /* ---------- posizioni, gruppi, scene sovrapposte ---------- */
 #posEdit { float: right; }
 .pos-list { flex-wrap: wrap; }
-.sera-row.pos-row { grid-template-columns: auto auto auto; justify-content: start; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-.sera-row.pos-row input, .sera-row.pos-row select { grid-column: 1 / -1; }
-.sera-row { grid-template-columns: 1fr 1fr 1fr auto auto auto; }
+.pos-row { display: grid; gap: 8px; margin-bottom: 8px; grid-template-columns: auto auto auto; justify-content: start; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.pos-row input, .pos-row select { width: 100%; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px; grid-column: 1 / -1; }
 .layer { margin: 0 0 10px; align-items: center; flex-wrap: wrap; }
 .layer small { color: var(--muted); }
 body.locked #posEdit { display: none; }
-@media (max-width: 640px) { .sera-row { grid-template-columns: 1fr auto auto auto; } .sera-row input, .sera-row select { grid-column: 1 / -1; } }
+#prova button:disabled { opacity: .35; }
+#tombolaFx { margin-bottom: 12px; }

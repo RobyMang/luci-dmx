@@ -37,7 +37,7 @@
   <nav class="tabs">
     <button data-tab="live" class="on">Live</button>
     <button data-tab="scene">Scene</button>
-    <button data-tab="quiz">🧠 Quiz <i class="qdot" id="quizDot"></i></button>
+    <button data-tab="quiz">🎲 Tombola / Quiz <i class="qdot" id="quizDot"></i></button>
     <button data-tab="test">Test canali</button>
     <button data-tab="setup">Impostazioni</button>
   </nav>
@@ -46,10 +46,6 @@
     <!-- LIVE -->
     <section id="tab-live" class="tab on">
       <div class="stage"><canvas id="stage"></canvas><div class="stage-tools"><button class="stage-btn" id="layoutReset" hidden>↺ Iniziale</button><button class="stage-btn" id="layoutBtn">✥ Sposta fari</button></div></div>
-      <div class="card sera">
-        <h3>Scaletta della serata <button class="btn sm" id="seraEdit">✎ Modifica</button></h3>
-        <div id="seraBox"></div>
-      </div>
       <div class="card fav-card">
         <h3>Scene preferite <small>scegli quali con ★ in Scene → Modifica</small></h3>
         <div class="row layer" id="layerBox"></div>
@@ -125,11 +121,20 @@
     <!-- QUIZ: luci sincronizzate con Il Cervellone -->
     <section id="tab-quiz" class="tab">
       <div class="card">
-        <h3>Il Cervellone <small>le luci seguono il quiz da sole</small></h3>
+        <h3>Luci in automatico <small>seguono da sole la tombola o Il Cervellone</small></h3>
         <div class="quiz-status" id="quizStatus"></div>
         <div class="row">
           <button class="btn big" id="quizToggle"></button>
         </div>
+      </div>
+      <div class="card">
+        <h3>Momenti della tombola <small>scegli la scena per ogni momento · ▶ per provarla</small></h3>
+        <div id="tombolaFx"></div>
+        <div class="quiz-map" id="tombolaMap"></div>
+        <p class="hint">Le stesse scene sono tra le preferite in Live: puoi usarle anche a mano, senza Mac. "Verifica cartella" e "Premiazione" si accendono solo a mano.</p>
+      </div>
+      <div class="card">
+        <h3>Il Cervellone</h3>
         <div id="quizLevel"></div>
         <div id="quizFx"></div>
       </div>
@@ -140,7 +145,7 @@
           Se vuoi cambiarle: richiamale, sistemale nella pagina Live e premi "Aggiorna" nella pagina Scene.</p>
       </div>
       <div class="card">
-        <h3>Collegamento <small>come aprire le luci insieme al quiz</small></h3>
+        <h3>Collegamento <small>come aprire le luci insieme al gioco</small></h3>
         <div id="quizHow"></div>
       </div>
     </section>
@@ -195,7 +200,6 @@
         <div class="row">
           <button class="btn" id="exportBtn">Esporta configurazione</button>
           <label class="btn">Importa<input type="file" id="importFile" accept="application/json" hidden></label>
-          <button class="btn" id="barsBtn"></button>
           <button class="btn warn" id="resetAll">Ripristina predefiniti</button>
         </div>
       </div>

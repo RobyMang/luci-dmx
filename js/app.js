@@ -1,13 +1,12 @@
 import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, BAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js';
 import { everyTick } from './clock.js';
-import { DEFAULT_SERA } from './sera.js';
 import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js';
 import { Stage, defaultLayout } from './viz.js';
 import { BeatDetector } from './beat.js';
 import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
 import { SHOWS, ShowPlayer } from './shows.js';
-import { MOMENTS, momentOf, QuizLink } from './quiz.js';
+import { MOMENTS, TOMBOLA, momentOf, tombolaMoment, QuizLink } from './quiz.js';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -25,18 +24,16 @@ if (saved.profile && !saved.profiles) {
 }
 if (saved.profiles?.head && (saved.profiles.head.rev ?? 0) < PROFILE_REV) delete saved.profiles.head;
 if (saved.profiles?.par && (saved.profiles.par.rev ?? 0) < PAR_REV) delete saved.profiles.par;
-if (saved.profiles?.bar && (saved.profiles.bar.rev ?? 0) < BAR_REV) delete saved.profiles.bar;
+delete saved.profiles?.bar;
 // v1: patch con sole teste -> aggiungi i PAR
 if (saved.patch && !saved.patch.some((p) => p.type === 'par')) {
   saved.patch = [...saved.patch.map((p) => ({ type: 'head', ...p })), ...clone(DEFAULT_PATCH.filter((p) => p.type === 'par'))];
 }
 // v6: schema definitivo (struttura della stampa) -> fari nelle nuove posizioni
 if (saved.patch && (saved.layoutRev ?? 0) < 3) saved.patch.forEach((p) => { delete p.x; delete p.y; });
-// v5: arrivano le 4 barre LED -> aggiunte in fondo (e i fari tornano nelle posizioni del nuovo schema)
-if (saved.patch && !saved.patch.some((p) => p.type === 'bar') && !saved.barsOff && !saved.barsStash) {
-  saved.patch = [...saved.patch, ...clone(DEFAULT_PATCH.filter((p) => p.type === 'bar'))];
-  saved.patch.forEach((p) => { delete p.x; delete p.y; });
-}
+// le barre LED non ci sono più: via dai fari salvati. Erano le ultime della lista, teste e PAR tengono i loro numeri.
+if (saved.patch) saved.patch = saved.patch.filter((p) => p.type !== 'bar');
+delete saved.sera; delete saved.barsOff; delete saved.barsStash; // scaletta e barre delle versioni precedenti
 
 const cfg = {
   patch: saved.patch || clone(DEFAULT_PATCH),
@@ -55,20 +52,10 @@ const cfg = {
   favInit: !!saved.favInit,
   layoutRev: 3,
   favRev: saved.favRev || 0,
-  groupDim: { head: 1, par: 1, bar: 1, ...(saved.groupDim || {}) }, // cursori per tipo di faro
+  groupDim: { head: 1, par: 1, ...(saved.groupDim || {}) }, // cursori per tipo di faro
   positions: saved.positions || null, // posizioni salvate delle teste: { name, link, p:[[pan,tilt]…] }
-  sera: { at: -1, steps: clone(DEFAULT_SERA), ...(saved.sera || {}) },
-  quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, map: {}, ...(saved.quiz || {}) },
+  quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, numFlash: true, map: {}, ...(saved.quiz || {}) },
 };
-
-// barre LED spente per ora (modello da definire): tolte dall'elenco dei fari e messe da parte.
-// Sono le ultime della lista, quindi teste e PAR mantengono i loro numeri. Si riattivano da Impostazioni.
-cfg.barsOff = saved.barsOff ?? true;
-cfg.barsStash = saved.barsStash || null;
-if (cfg.barsOff && cfg.patch.some((p) => p.type === 'bar')) {
-  cfg.barsStash = cfg.patch.filter((p) => p.type === 'bar');
-  cfg.patch = cfg.patch.filter((p) => p.type !== 'bar');
-}
 
 // scene pronte: aggiunte una volta (quelle già presenti con lo stesso nome non si toccano)
 for (const s of cfg.scenes) s.group ||= 'mie';
@@ -96,14 +83,16 @@ if (!cfg.favInit) {
   cfg.favInit = true;
 }
 
-// il gioco della serata non è il quiz: chi ha già la prima scaletta passa alla scena "Giochi"
-for (const st of cfg.sera.steps) if (st.quiz) { delete st.quiz; if (st.scene === 'Insegna luminosa') st.scene = 'Giochi'; }
-
 // scene del set Hollywood tra le preferite (una volta sola)
 if (cfg.favRev < 1) {
   const HW = ['Red carpet', 'Prima del film', 'Hollywood Christmas', 'Paparazzi', 'Insegna luminosa', 'Lento da film'];
   for (const s of cfg.scenes) if (HW.includes(s.name)) s.fav = true;
   cfg.favRev = 1;
+}
+// scene della tombola tra le preferite (una volta sola)
+if (cfg.favRev < 2) {
+  for (const s of cfg.scenes) if (s.group === 'tombola') s.fav = true;
+  cfg.favRev = 2;
 }
 
 defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
@@ -144,7 +133,6 @@ let activeScene = -1;
 let lastScene = -1; // ultima scena richiamata/salvata (resta anche se poi ritocchi le luci)
 const seq = { on: false, last: -1, idx: -1 };
 
-let seraEdit = false; // scaletta in modifica
 let prova = null; // prova fari in corso: { i, t, c }
 
 let saveTimer = null;
@@ -263,7 +251,6 @@ function setLocked(on) {
     const cur = document.querySelector('.tabs button.on')?.dataset.tab;
     if (cur === 'test' || cur === 'setup') document.querySelector('.tabs button[data-tab=live]').click();
     if (editScenes) $('#editScenes').click();
-    if (seraEdit) { seraEdit = false; drawSera(); }
     if (posEdit) { posEdit = false; drawPositions(); }
     stopProva();
     if (stage.editing) setLayoutEdit(false);
@@ -382,7 +369,6 @@ function drawSel() {
     ['Tutti', all],
     ['Teste', all.filter(isHead)],
     ['PAR', all.filter((i) => typeOf(cfg.patch[i]) === 'par')],
-    ['Barre', all.filter((i) => typeOf(cfg.patch[i]) === 'bar')],
     ...cfg.patch.map((p, i) => [p.name, [i]]),
   ].filter(([, ids]) => ids.length);
   const same = (a) => a.length === selected.size && a.every((i) => selected.has(i));
@@ -434,7 +420,7 @@ function drawSwatches() {
 const fDim = fader({ label: 'Dimmer fari selezionati', value: 100, fmt: pct, oninput: (v) => forSel((f) => (f.dim = v / 100)) });
 const fStrobe = fader({ label: 'Strobo', value: 0, fmt: (v) => (v ? pct(v) : 'spento'), oninput: (v) => forSel((f) => (f.strobe = v / 100)) });
 const fMaster = fader({ label: 'Master (tutte)', value: engine.master * 100, fmt: pct, oninput: (v) => { engine.master = v / 100; persist(); } });
-const GROUP_NAMES = [['head', 'Teste mobili'], ['par', 'PAR'], ['bar', 'Barre LED']].filter(([t]) => cfg.patch.some((p) => typeOf(p) === t));
+const GROUP_NAMES = [['head', 'Teste mobili'], ['par', 'PAR']].filter(([t]) => cfg.patch.some((p) => typeOf(p) === t));
 const groupFaders = GROUP_NAMES.map(([t, l]) => fader({ label: l, value: Math.round(cfg.groupDim[t] * 100), fmt: pct,
   oninput: (v) => { cfg.groupDim[t] = v / 100; persist(); } }));
 $('#groupDim').replaceChildren(...groupFaders);
@@ -535,7 +521,7 @@ function drawPositions() {
       h('option', { value: '', selected: !pos.link }, 'non legata a scene'),
       ...cfg.scenes.map((s) => h('option', { value: s.name, selected: s.name === pos.link }, 'sempre con: ' + s.name)));
     link.addEventListener('change', () => { pos.link = link.value; persist(); });
-    return h('div', { class: 'sera-row pos-row' }, name, link,
+    return h('div', { class: 'pos-row' }, name, link,
       h('button', { class: 'btn sm', onclick: () => { goPos(pos); } }, 'Vai'),
       h('button', { class: 'btn sm on', onclick: () => { if (confirm(`Salvare in "${pos.name}" le teste come sono adesso?`)) savePos(pos); } }, '💾 Salva qui'),
       h('button', { class: 'btn sm', 'aria-label': 'Togli', onclick: () => { if (confirm(`Togliere la posizione "${pos.name}"?`)) { cfg.positions.splice(k, 1); persist(); drawPositions(); } } }, '✕'));
@@ -721,7 +707,7 @@ $('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia ogni',
   seg([[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti',
   toggle('A caso', () => cfg.seqRandom, (v) => (cfg.seqRandom = v))));
 $('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene',
-  seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori' && g !== 'quiz')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
+  seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori' && g !== 'quiz' && g !== 'tombola')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
 const seqList = () => cfg.scenes.map((s, i) => [s, i])
   .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup)).map(([, i]) => i);
 function seqNext() {
@@ -1012,18 +998,6 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
 }));
 
 // ---------- backup ----------
-$('#barsBtn').textContent = cfg.barsOff ? 'Barre LED spente: riattivale' : 'Spegni le barre LED';
-$('#barsBtn').onclick = () => {
-  if (!confirm(cfg.barsOff ? 'Riattivare le 4 barre LED? L\'app si ricarica.' : 'Togliere le barre LED dall\'elenco dei fari? L\'app si ricarica.')) return;
-  if (cfg.barsOff) {
-    cfg.patch = [...cfg.patch, ...(cfg.barsStash || clone(DEFAULT_PATCH.filter((p) => p.type === 'bar')))];
-    cfg.barsStash = null;
-  }
-  cfg.barsOff = !cfg.barsOff;
-  clearTimeout(saveTimer);
-  store.save({ ...cfg, bpm: engine.bpm, live: engine.snapshot() });
-  location.reload();
-};
 $('#exportBtn').onclick = () => {
   const blob = new Blob([JSON.stringify({ ...cfg, bpm: engine.bpm }, null, 2)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: 'luci-dmx-config.json' });
@@ -1095,8 +1069,11 @@ const quiz = new QuizLink();
 let quizMoment = null; // momento attuale del gioco
 let quizFlash = null; // { rgb:[r,g,b], until, strobe } lampo sopra la scena
 let quizBuzzed = null;
+let lastDrawn = null; // tombola: quanti numeri erano usciti
+const isTombola = () => quiz.state?.gioco === 'tombola';
+const gameName = () => (isTombola() ? 'tombola' : 'quiz');
 const quizScene = (key) => {
-  const def = MOMENTS.find((m) => m[0] === key)?.[2];
+  const def = [...MOMENTS, ...TOMBOLA].find((m) => m[0] === key)?.[2];
   return cfg.quiz.map[key] ?? def;
 };
 const hexRgb = (c) => (/^#[0-9a-f]{6}$/i.test(c || '') ? hexToRgb(c) : [1, 1, 1]);
@@ -1112,16 +1089,24 @@ function quizCue(key, force = false) {
   engine.blackout = false;
   $('#blackout').classList.remove('on');
   const f = cfg.fade;
-  cfg.fade = cfg.quiz.fade;
+  // estrazione e numero durano poco: cambio quasi immediato, sennò la scena non fa in tempo a vedersi
+  cfg.fade = key === 't-estrazione' || key === 't-numero' ? Math.min(0.3, cfg.quiz.fade) : cfg.quiz.fade;
   recall(i);
   cfg.fade = f;
 }
 quiz.onState = (st) => {
-  const m = momentOf(st.phase);
+  const tombola = st.gioco === 'tombola';
+  const m = tombola ? tombolaMoment(st) : momentOf(st.phase);
   const changed = m !== quizMoment;
   quizMoment = m;
   if (changed && m) quizCue(m);
-  if (cfg.quiz.on) {
+  // tombola: lampo dorato, senza strobo, a ogni numero nuovo
+  if (tombola) {
+    const n = st.estratti || 0;
+    if (cfg.quiz.on && cfg.quiz.numFlash && lastDrawn !== null && n > lastDrawn && m === 't-numero') quizFlashFor([1, 0.6, 0.12], 0.35);
+    lastDrawn = n;
+  }
+  if (cfg.quiz.on && !tombola) {
     // prenotazione: lampo col colore della squadra
     if (typeof st.buzzed === 'number' && st.buzzed !== quizBuzzed && cfg.quiz.buzzFlash)
       quizFlashFor(hexRgb(st.teams?.[st.buzzed]?.color), 0.9);
@@ -1169,18 +1154,19 @@ function quizConnect() {
   drawQuizStatus();
 }
 function drawQuizStatus(extra) {
+  const t = isTombola();
   const st = quiz.status;
   $('#quizDot').className = 'qdot' + (st === 'ok' ? (cfg.quiz.on ? ' on' : ' ok') : st === 'off' ? '' : ' bad');
   const ph = quiz.state?.phase;
-  const msg = extra === 'mixed' ? ['bad', 'Da questo indirizzo internet non si può parlare col Mac: apri le luci dal Cervellone (vedi sotto).']
-    : st === 'ok' ? ['ok', `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
-    : st === 'connecting' ? ['wait', 'Cerco il Cervellone… (è acceso sul Mac?)']
-    : st === 'error' ? ['bad', 'Cervellone non raggiungibile']
-    : ['', 'Non collegato: apri le luci dal Cervellone (vedi "Collegamento").'];
+  const msg = extra === 'mixed' ? ['bad', 'Da questo indirizzo internet non si può parlare col Mac: apri le luci dal Mac (vedi sotto).']
+    : st === 'ok' ? ['ok', t ? `Collegato alla tombola · ${(TOMBOLA.find(([k]) => k === tombolaMoment(quiz.state))?.[1] || '—').toLowerCase()}` : `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
+    : st === 'connecting' ? ['wait', 'Cerco il gioco… (tombola o Cervellone accesi sul Mac?)']
+    : st === 'error' ? ['bad', 'Gioco non raggiungibile: tombola o Cervellone sono accesi sul Mac?']
+    : ['', 'Non collegato: apri le luci dal Mac (vedi "Collegamento").'];
   $('#quizStatus').className = 'quiz-status ' + msg[0];
   $('#quizStatus').textContent = msg[1];
   const tg = $('#quizToggle');
-  tg.textContent = cfg.quiz.on ? '■ Luci quiz ACCESE · tocca per comandare a mano' : '▶ Accendi luci quiz';
+  tg.textContent = cfg.quiz.on ? `■ Luci ${gameName()} ACCESE · tocca per comandare a mano` : `▶ Accendi luci ${gameName()}`;
   tg.classList.toggle('on', cfg.quiz.on);
 }
 $('#quizToggle').onclick = () => {
@@ -1188,10 +1174,10 @@ $('#quizToggle').onclick = () => {
   persist();
   drawQuizStatus();
   if (cfg.quiz.on) {
-    if (quiz.status !== 'ok') toast('Luci quiz accese: partono appena il Cervellone è collegato');
-    quizMoment = momentOf(quiz.state?.phase);
+    if (quiz.status !== 'ok') toast('Luci accese: partono appena il gioco è collegato');
+    quizMoment = isTombola() ? tombolaMoment(quiz.state) : momentOf(quiz.state?.phase);
     if (quizMoment) quizCue(quizMoment);
-  } else toast('Luci quiz spente: comandi tu');
+  } else toast(`Luci ${gameName()} spente: comandi tu`);
 };
 $('#quizLevel').replaceChildren(fader({
   label: 'Luminosità durante le domande (per il proiettore)', min: 10, max: 100, value: Math.round(cfg.quiz.level * 100), fmt: pct,
@@ -1204,9 +1190,11 @@ $('#quizFx').replaceChildren(h('div', { class: 'ctlrow quiz-fx' },
   toggle('Lampo col colore della squadra che si prenota', () => cfg.quiz.buzzFlash, (v) => (cfg.quiz.buzzFlash = v)),
   toggle('Lampo verde / rosso alla risposta', () => cfg.quiz.answerFlash, (v) => (cfg.quiz.answerFlash = v)),
   toggle('Battito negli ultimi 5 secondi', () => cfg.quiz.tick, (v) => (cfg.quiz.tick = v))));
+$('#tombolaFx').replaceChildren(h('div', { class: 'ctlrow quiz-fx' },
+  toggle('Lampo dorato a ogni numero estratto', () => cfg.quiz.numFlash, (v) => (cfg.quiz.numFlash = v))));
 function drawQuizMap() {
   const names = cfg.scenes.map((s) => s.name);
-  $('#quizMap').replaceChildren(...MOMENTS.map(([key, label]) => {
+  const rows = (list) => list.map(([key, label]) => {
     const cur = quizScene(key);
     const sel = h('select', {}, h('option', { value: '' }, '— nessuna (non cambiare) —'),
       ...names.map((n) => h('option', { value: n, selected: n === cur }, n)));
@@ -1214,7 +1202,9 @@ function drawQuizMap() {
     return h('div', { class: 'qrow' + (key === quizMoment ? ' on' : '') },
       h('b', {}, label), sel,
       h('button', { class: 'btn sm', title: 'Prova', onclick: () => quizCue(key, true) }, '▶'));
-  }));
+  });
+  $('#quizMap').replaceChildren(...rows(MOMENTS));
+  $('#tombolaMap').replaceChildren(...rows(TOMBOLA));
 }
 function drawQuizHow() {
   const here = location.pathname.startsWith('/luci');
@@ -1222,19 +1212,19 @@ function drawQuizHow() {
   urlIn.addEventListener('change', () => { cfg.quiz.url = urlIn.value.trim(); persist(); quizConnect(); });
   $('#quizHow').replaceChildren(
     h('div', { class: 'how' },
-      h('div', {}, h('b', {}, '🖥 Cavo DMX sul Mac (consigliato)'),
-        h('ol', {}, h('li', {}, 'Avvia Il Cervellone come sempre.'),
+      h('div', {}, h('b', {}, '🖥 Cavo DMX sul Mac'),
+        h('ol', {}, h('li', {}, 'Avvia sul Mac "Avvia Tombola" oppure Il Cervellone (uno solo dei due).'),
           h('li', {}, 'Collega il cavo DMX al Mac.'),
           h('li', {}, 'In Chrome sul Mac apri una nuova finestra su ', h('code', {}, 'localhost:3000/luci/')),
           h('li', {}, 'Impostazioni → Uscita DMX → "USB · Computer" e scegli il cavo.'),
-          h('li', {}, 'Torna qui e premi "Accendi luci quiz".'))),
+          h('li', {}, 'Torna qui e premi "Accendi luci".'))),
       h('div', {}, h('b', {}, '📱 Cavo DMX sul tablet'),
         h('ol', {}, h('li', {}, 'Tablet sullo stesso Wi‑Fi del Mac.'),
           h('li', {}, 'In Chrome sul tablet apri ', h('code', {}, 'chrome://flags'), ', cerca "insecure origins" e aggiungi ', h('code', {}, 'http://IP-DEL-MAC:3000'),
-            ' (l\'indirizzo lo scrive la finestra nera del Cervellone), poi Riavvia.'),
-          h('li', {}, 'Apri ', h('code', {}, 'IP-DEL-MAC:3000/luci/'), ', collega il cavo e premi "Accendi luci quiz".')))),
+            ' (l\'indirizzo lo scrive la finestra nera sul Mac), poi Riavvia.'),
+          h('li', {}, 'Apri ', h('code', {}, 'IP-DEL-MAC:3000/luci/'), ', collega il cavo e premi "Accendi luci".')))),
     h('p', { class: 'hint' }, 'Le luci aperte da un indirizzo nuovo hanno scene e centratura a parte: usa Esporta / Importa configurazione per portarle.'),
-    h('div', { class: 'ctlrow' }, 'Indirizzo del Cervellone', urlIn));
+    h('div', { class: 'ctlrow' }, 'Indirizzo del gioco', urlIn));
 }
 
 // ---------- ciclo principale ----------
@@ -1244,78 +1234,6 @@ const stage = new Stage($('#stage'), {
   onMove: (i, x, y) => { cfg.patch[i].x = x; cfg.patch[i].y = y; },
   onMoveEnd: () => persist(),
 });
-// ---------- SCALETTA DELLA SERATA ----------
-function seraGo(k) {
-  const st = cfg.sera.steps[k];
-  if (!st) return;
-  if (seq.on) setSeq(false);
-  stopShow();
-  stopProva();
-  engine.blackout = false;
-  $('#blackout').classList.remove('on');
-  cfg.sera.at = k;
-  const show = st.show && SHOWS.find((x) => x.id === st.show);
-  if (show) { player.start(show); drawShows(); }
-  else {
-    const i = cfg.scenes.findIndex((s) => s.name === st.scene);
-    if (i >= 0) recall(i);
-    else toast(`La scena "${st.scene}" non c'è più: scegline un'altra con ✎ Modifica`);
-  }
-  const pos = st.pos && cfg.positions.find((p) => p.name === st.pos);
-  if (pos) engine.apply({ fx: posFx(pos), move: { type: 'none' } }, cfg.fade);
-  drawSera();
-  persist();
-}
-function drawSera() {
-  const { steps, at } = cfg.sera;
-  $('#seraEdit').textContent = seraEdit ? '✓ Fatto' : '✎ Modifica';
-  if (seraEdit) return drawSeraEdit();
-  const next = steps[at + 1];
-  $('#seraBox').replaceChildren(
-    h('div', { class: 'sera-go' },
-      h('button', { class: 'btn big', disabled: at <= 0, 'aria-label': 'Torna al momento precedente', onclick: () => seraGo(at - 1) }, '◀'),
-      h('button', { class: 'btn sera-next', disabled: !next, onclick: () => seraGo(at + 1) },
-        h('small', {}, next ? (at < 0 ? 'Inizia con' : 'Avanti') : 'Fine scaletta'), h('b', {}, next ? next.name : steps[at]?.name || '—'))),
-    h('div', { class: 'sera-list' }, ...steps.map((s, k) =>
-      h('button', { class: 'chip' + (k === at ? ' on' : k < at ? ' done' : ''), onclick: () => seraGo(k) }, `${k + 1}. ${s.name}`))));
-}
-function drawSeraEdit() {
-  const { steps } = cfg.sera;
-  const changed = () => { persist(); drawSeraEdit(); };
-  // il segno "siamo qui" segue il suo momento anche se sposti o togli gli altri
-  const edit = (fn) => { const cur = steps[cfg.sera.at]; fn(); cfg.sera.at = cur ? steps.indexOf(cur) : -1; changed(); };
-  $('#seraBox').replaceChildren(
-    ...steps.map((s, k) => {
-      const name = h('input', { type: 'text', value: s.name, 'aria-label': 'Nome del momento' });
-      name.addEventListener('change', () => { s.name = name.value.trim() || s.name; persist(); });
-      const cur = s.show ? 'show:' + s.show : 'scene:' + s.scene;
-      const opt = (v, l) => h('option', { value: v, selected: v === cur }, l);
-      const sel = h('select', { 'aria-label': 'Scena del momento' },
-        h('optgroup', { label: 'Spettacoli' }, ...SHOWS.map((x) => opt('show:' + x.id, `${x.icon} ${x.name}`))),
-        ...GROUPS.map(([g, l]) => [l, cfg.scenes.filter((x) => x.group === g)]).filter(([, l]) => l.length)
-          .map(([l, list]) => h('optgroup', { label: l }, ...list.map((x) => opt('scene:' + x.name, x.name)))));
-      if (!s.show && !cfg.scenes.some((x) => x.name === s.scene)) sel.prepend(opt(cur, `${s.scene} (non c'è più)`));
-      sel.addEventListener('change', () => {
-        delete s.show; delete s.scene;
-        const j = sel.value.indexOf(':');
-        s[sel.value.slice(0, j)] = sel.value.slice(j + 1);
-        persist();
-      });
-      const ps = h('select', { 'aria-label': 'Dove puntano le teste' },
-        h('option', { value: '', selected: !s.pos }, 'teste: come la scena'),
-        ...cfg.positions.map((x) => h('option', { value: x.name, selected: x.name === s.pos }, 'teste su: ' + x.name)));
-      ps.addEventListener('change', () => { if (ps.value) s.pos = ps.value; else delete s.pos; persist(); });
-      return h('div', { class: 'sera-row' }, name, sel, ps,
-        h('button', { class: 'btn sm', disabled: k === 0, 'aria-label': 'Sposta su', onclick: () => edit(() => steps.splice(k - 1, 0, ...steps.splice(k, 1))) }, '↑'),
-        h('button', { class: 'btn sm', disabled: k === steps.length - 1, 'aria-label': 'Sposta giù', onclick: () => edit(() => steps.splice(k + 1, 0, ...steps.splice(k, 1))) }, '↓'),
-        h('button', { class: 'btn sm', 'aria-label': 'Togli', onclick: () => { if (confirm(`Togliere "${s.name}" dalla scaletta?`)) edit(() => steps.splice(k, 1)); } }, '✕'));
-    }),
-    h('div', { class: 'row' },
-      h('button', { class: 'btn', onclick: () => edit(() => steps.push({ name: 'Nuovo momento', scene: 'Red carpet' })) }, '+ Aggiungi momento'),
-      h('button', { class: 'btn', onclick: () => { cfg.sera.at = -1; persist(); toast('La scaletta riparte dal primo momento'); } }, '↺ Riparti da capo')));
-}
-$('#seraEdit').onclick = () => { seraEdit = !seraEdit; drawSera(); };
-
 // ---------- PROVA FARI: uno alla volta, con nome e posizione ----------
 const PROVA_COL = [['ROSSO', 1, 0, 0], ['VERDE', 0, 1, 0], ['BLU', 0, 0, 1], ['BIANCO', 1, 1, 1]];
 const PROVA_T = 1.2; // secondi per colore
@@ -1424,7 +1342,6 @@ drawPatch();
 drawProfile();
 drawCalib();
 drawShows();
-drawSera();
 drawProva();
 drawPositions();
 drawLayer();

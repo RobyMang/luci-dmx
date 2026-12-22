@@ -2,8 +2,9 @@
 import { hexToRgb, hsv } from './engine.js';
 import { typeOf, mirrorOf } from './fixtures.js';
 
-export const PRESETS_REV = 9;
+export const PRESETS_REV = 10;
 export const GROUPS = [
+  ['tombola', 'Tombola'],
   ['hollywood', 'Hollywood (set stampa)'],
   ['natale', 'Natale'],
   ['colori', 'Colori'],
@@ -70,7 +71,33 @@ export function buildPresets(patch) {
   const s = (...a) => scene(patch, ...a);
   const one = (c) => () => c;
   const oro = '#ffa020', abete = '#00c020';
+  // teste ferme e uguali in tutta la giocata: a ogni numero cambia solo la luce, i motori non corrono 90 volte
+  const tav = (side) => [0.5 + side * 0.3, 0.72];
   return [
+    // --- Tombola: PAR chiari per leggere le cartelle, teste basse; a ogni premio la festa cresce ---
+    s('Tombola · cartelle', 'tombola', ({ head, k }) => (head ? [k % 2 ? abete : C.rosso, 0.6] : oro), {
+      move: { type: 'circle', size: 0.25, rate: 0.25 } }),
+    s('Tombola · si gioca', 'tombola', ({ head }) => (head ? [oro, 0.25] : C.caldo), { pos: tav }),
+    s('Tombola · estrazione', 'tombola', ({ head }) => (head ? [oro, 0.6] : C.rosso), {
+      pos: tav, color: { type: 'chase', rate: 4 } }),
+    s('Tombola · verifica cartella', 'tombola', ({ head }) => (head ? [C.bianco, 0.5] : C.azzurro), {
+      pos: tav, color: { type: 'breathe', rate: 0.5, spread: false } }),
+    s('Tombola · pausa', 'tombola', ({ head, k }) => (head ? [C.viola, 0.4] : k % 2 ? C.rosa : C.ambra), {
+      move: { type: 'random', size: 0.25, rate: 0.25 } }),
+    s('Tombola · ambo', 'tombola', byType(C.verde, C.lime), {
+      move: { type: 'pan', size: 0.3, rate: 1 }, color: { type: 'alternate', rate: 1 } }),
+    s('Tombola · terno', 'tombola', byType(C.ciano, C.azzurro), {
+      move: { type: 'fan', size: 0.4, rate: 1 }, color: { type: 'alternate', rate: 1 } }),
+    s('Tombola · quaterna', 'tombola', byType(C.magenta, C.viola), {
+      move: { type: 'eight', size: 0.45, rate: 1 }, color: { type: 'wave', rate: 2 } }),
+    s('Tombola · cinquina', 'tombola', byType(oro, C.rosso), {
+      move: { type: 'circle', size: 0.55, rate: 1 }, color: { type: 'chase', rate: 2 } }),
+    s('Tombola · TOMBOLA!', 'tombola', cycle(C.rosso, oro, abete, C.magenta), {
+      move: { type: 'circle', size: 0.7, rate: 1 }, color: { type: 'rainbow', rate: 4 } }),
+    s('Tombola · tombolino', 'tombola', cycle(C.rosa, C.ciano, C.ambra), {
+      move: { type: 'random', size: 0.5, rate: 1 }, color: { type: 'rainbow', rate: 1 } }),
+    s('Tombola · premiazione', 'tombola', byType(C.bianco, oro), { pos: () => [0.5, 0.5] }),
+
     // --- Hollywood: pensate per il set con la stampa (barre oro, PAR rossi, teste a fascio) ---
     s('Red carpet', 'hollywood', byType(C.caldo, C.rosso), {
       bars: oro, pos: (side) => [0.5 + side * 0.35, 0.7] }),

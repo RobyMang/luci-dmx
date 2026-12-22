@@ -14,6 +14,31 @@ export const MOMENTS = [
 ];
 export const momentOf = (phase) => MOMENTS.find((m) => m[3].includes(phase))?.[0] || null;
 
+// La tombola (tombola_server.py) usa lo stesso collegamento e manda gioco:'tombola', phase, estratti, vinto, premio.
+// chiave, nome, scena predefinita
+export const TOMBOLA = [
+  ['t-attesa', 'Vendita cartelle', 'Tombola · cartelle'],
+  ['t-estrazione', 'Estrazione in corso', 'Tombola · estrazione'],
+  ['t-numero', 'Numero uscito / si gioca', 'Tombola · si gioca'],
+  ['t-pausa', 'Pausa / scritta', 'Tombola · pausa'],
+  ['t-ambo', 'Ambo!', 'Tombola · ambo'],
+  ['t-terno', 'Terno!', 'Tombola · terno'],
+  ['t-quaterna', 'Quaterna!', 'Tombola · quaterna'],
+  ['t-cinquina', 'Cinquina!', 'Tombola · cinquina'],
+  ['t-tombola', 'TOMBOLA!', 'Tombola · TOMBOLA!'],
+  ['t-tombolino', 'Tombolino!', 'Tombola · tombolino'],
+];
+const PREMI = ['ambo', 'terno', 'quaterna', 'cinquina', 'tombola', 'tombolino'];
+export function tombolaMoment(st) {
+  if (st.phase === 'final') {
+    // vinto = premio appena assegnato; se manca, è quello prima del prossimo in palio
+    const k = PREMI.includes(st.vinto) ? PREMI.indexOf(st.vinto)
+      : st.premio ? Math.max(0, PREMI.indexOf(st.premio.toLowerCase()) - 1) : PREMI.length - 1;
+    return 't-' + PREMI[k];
+  }
+  return { lobby: 't-attesa', drum: 't-estrazione', reveal: 't-numero', paused: 't-pausa' }[st.phase] || null;
+}
+
 export class QuizLink {
   constructor() {
     this.es = null;

@@ -312,6 +312,7 @@ $('#freeze').onclick = () => {
   engine.blackout = false;
   engine.apply({ fx: still, move: { type: 'none' }, color: { type: 'none' } }, 0.4); // morbido, senza scatto
   $('#blackout').classList.remove('on');
+  autoWait = false;
   if (seq.on) setSeq(false);
   stopShow();
   activeScene = -1;
@@ -333,7 +334,23 @@ beat.onTempo = (bpm, ago) => {
   const e = ago + (MIC_LATE * engine.bpm) / 60 - engine.phase;
   phaseErr = e - Math.round(e);
 };
-beat.onState = () => micUi();
+// AUTO = tempo + scene: appena trova il ritmo fa partire da solo il Pilota automatico
+let autoWait = false; // AUTO acceso, in attesa del ritmo
+let autoSeq = false; // pilota partito da AUTO
+beat.onState = () => {
+  micUi();
+  if (!beat.locked || !autoWait) return;
+  autoWait = false;
+  if (seq.on || player.show) return;
+  if (cfg.seqGroup === 'all') { cfg.seqGroup = 'disco'; drawSeqGroup(); } // "tutte" pescherebbe anche discorso, cena, lenti…
+  setSeq(true, true);
+  if (autoSeq) toast('Ritmo trovato: le scene cambiano da sole');
+};
+// un tocco su una scena la tiene fissa: AUTO continua a dare solo il tempo
+function holdScene() {
+  autoWait = false;
+  if (autoSeq && seq.on) { setSeq(false); toast('Scena fissa. Per farle cambiare da sole: ▶ Avvia nel Pilota automatico'); }
+}
 // recupera il ritardo poco alla volta (mai all'indietro: gli effetti farebbero uno scatto)
 function followBeat(dt) {
   if (!beat.on) { phaseErr = 0; return; }
@@ -360,15 +377,17 @@ async function toggleMic(want = !beat.on) {
   if (!BeatDetector.supported()) return toast('Microfono non disponibile in questo browser');
   try {
     await beat.start();
-    toast(seq.on || engine.move.type !== 'none' || engine.color.type !== 'none'
-      ? 'Ascolto la musica: serve qualche secondo per trovare il ritmo'
-      : 'Ascolto la musica. Questa scena è ferma: scegline una con effetti o avvia il Pilota automatico');
+    toast('Ascolto la musica: serve qualche secondo per trovare il ritmo');
   } catch (e) {
     toast('Microfono non autorizzato: ' + (e.message || e));
   }
   micUi();
 }
-$('#mic').onclick = () => toggleMic();
+$('#mic').onclick = async () => {
+  if (beat.on) { autoWait = false; if (autoSeq && seq.on) setSeq(false); toggleMic(false); return; }
+  await toggleMic(true);
+  autoWait = beat.on && !seq.on;
+};
 $('#seqMic').onclick = () => toggleMic();
 
 $('#blackout').onclick = () => {
@@ -646,7 +665,7 @@ function drawFavs() {
   $('#favs').replaceChildren(...(favs.length ? favs.map(([s, i]) => h('button', {
     class: 'fav' + (i === activeScene ? ' on' : ''), 'data-i': i,
     style: `--g:linear-gradient(135deg,${sceneColors(s.snap).join(',')})`,
-    onclick: () => { stopShow(); recall(i, takeLayer()); },
+    onclick: () => { stopShow(); holdScene(); recall(i, takeLayer()); },
   }, h('span', {}, s.name))) : [h('div', { class: 'empty' }, 'Nessuna preferita: vai in Scene → Modifica e tocca ☆ sulle scene che usi di più.')]));
 }
 function drawScenes() {
@@ -669,7 +688,7 @@ function drawScenes() {
         if (editScenes) {
           const name = prompt('Nome della scena', s.name);
           if (name) { s.name = name; persist(); drawScenes(); }
-        } else recall(i, takeLayer());
+        } else { holdScene(); recall(i, takeLayer()); }
       },
     },
     s.name,
@@ -726,10 +745,14 @@ $('#fadeCtl').replaceChildren(fader({
 $('#seqCtl').replaceChildren(h('div', { class: 'ctlrow' }, 'Cambia ogni',
   seg([[4, '4'], [8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti',
   toggle('A caso', () => cfg.seqRandom, (v) => (cfg.seqRandom = v))));
-$('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene',
+const drawSeqGroup = () => $('#seqGroup').replaceChildren(h('div', { class: 'ctlrow' }, 'Scene',
   seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori' && g !== 'quiz' && g !== 'tombola')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
+drawSeqGroup();
+// AUTO sceglie da solo: niente strobo e flash (chi li vuole li tocca, o usa ▶ Avvia)
+const flashes = (s) => s.snap.color?.type === 'flash' || s.snap.fx.some((f) => f.strobe > 0.01);
 const seqList = () => cfg.scenes.map((s, i) => [s, i])
-  .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup)).map(([, i]) => i);
+  .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup))
+  .filter(([s]) => !autoSeq || !flashes(s)).map(([, i]) => i);
 function seqNext() {
   const list = seqList();
   if (!list.length) return;
@@ -740,9 +763,10 @@ function seqNext() {
   } else next = list[(list.indexOf(activeScene) + 1) % list.length];
   recall(next);
 }
-function setSeq(on) {
+function setSeq(on, auto = false) {
   if (on && seqList().length < 2) return toast('Servono almeno 2 scene in questo gruppo');
   seq.on = on;
+  autoSeq = on && auto;
   seq.last = Math.floor(engine.phase / cfg.seqBeats);
   $('#seqToggle').textContent = seq.on ? '■ Ferma' : '▶ Avvia';
   $('#seqToggle').classList.toggle('on', seq.on);
@@ -1104,6 +1128,7 @@ function quizCue(key, force = false) {
   const name = quizScene(key);
   const i = cfg.scenes.findIndex((s) => s.name === name);
   if (i < 0) return;
+  autoWait = false;
   if (seq.on) setSeq(false);
   stopShow();
   engine.blackout = false;

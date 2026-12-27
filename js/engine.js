@@ -211,7 +211,10 @@ export function renderUniverse(u, patch, profiles, out, overrides, t = 0) {
     const pan = fx.invertPan ? 1 - lp : lp;
     const tilt = fx.invertTilt ? 1 - lt : lt;
     const p16 = Math.round(pan * 65535), t16 = Math.round(tilt * 65535);
-    let k = hasDimmer ? 1 : o.dim; // senza canale dimmer, scaliamo i colori
+    // Nelle mini teste Wash il canale "dimmer" a metà corsa fa lo strobo (135-239 circa): lo usiamo solo
+    // tutto aperto o chiuso, e la luminosità la facciamo coi colori. Così le mezze luci non lampeggiano.
+    const gate = fx.type === 'head';
+    let k = hasDimmer && !gate ? 1 : o.dim; // senza canale dimmer (o testa), scaliamo i colori
     // Strobo fatto da noi (accendiamo/spegniamo dimmer e colori): funziona su qualunque faro,
     // anche se il suo canale strobo ha valori diversi, ed è sincronizzato tra teste e PAR.
     const off = strobeOff(o.strobe, t);
@@ -223,7 +226,7 @@ export function renderUniverse(u, patch, profiles, out, overrides, t = 0) {
         case 'panFine': v = p16 & 255; break;
         case 'tilt': v = t16 >> 8; break;
         case 'tiltFine': v = t16 & 255; break;
-        case 'dimmer': v = off ? 0 : o.dim * 255; break;
+        case 'dimmer': v = off ? 0 : gate ? (o.dim > 0.002 ? 255 : 0) : o.dim * 255; break;
         case 'strobe': v = c.def; break;
         case 'red': v = o.r * k * 255; break;
         case 'green': v = o.g * k * 255; break;

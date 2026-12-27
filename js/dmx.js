@@ -152,8 +152,14 @@ export class WebUsbFtdiOutput extends BaseOutput {
     this._startFps();
     this.onchange();
     this._loop(async (frame) => {
-      await this._ctl(FTDI.SET_DATA, FTDI.DATA_8N2 | FTDI.BREAK_ON);
-      await this._ctl(FTDI.SET_DATA, FTDI.DATA_8N2);
+      // I comandi del BREAK partono tutti insieme, in fila: se il tablet si impunta (cambio scena, disegno)
+      // la linea non resta mai bloccata a metà, che per i fari è "segnale perso" -> lampo.
+      // BREAK_ON due volte: garantisce la durata minima anche se i comandi passano molto ravvicinati.
+      await Promise.all([
+        this._ctl(FTDI.SET_DATA, FTDI.DATA_8N2 | FTDI.BREAK_ON),
+        this._ctl(FTDI.SET_DATA, FTDI.DATA_8N2 | FTDI.BREAK_ON),
+        this._ctl(FTDI.SET_DATA, FTDI.DATA_8N2),
+      ]);
       const r = await this.dev.transferOut(this.ep, frame);
       if (r.status !== 'ok') throw new Error('Invio fallito (' + r.status + ')');
       await sleep(drainMs(frame.length)); // lascia che il chip finisca di trasmettere prima del prossimo BREAK

@@ -93,12 +93,15 @@ export class Engine {
     this.color = { ...this.color, ...snap.color };
     if (typeof snap.master === 'number') this.master = snap.master;
     const target = this.fx.map((f, i) => ({ ...f, ...(snap.fx?.[i] || snap.fx?.[this.mirror[i]] || {}) }));
-    if (fade > 0) this.trans = { from: this.fx.map((f) => ({ ...f })), to: target, t: 0, dur: fade };
+    // out0 = luce che si vede adesso: la dissolvenza parte da lì, così anche gli effetti (rincorse, onde,
+    // movimenti) entrano sfumando invece di scattare
+    if (fade > 0) this.trans = { from: this.fx.map((f) => ({ ...f })), to: target, out0: this.out.map((o) => ({ ...o })), t: 0, dur: fade };
     else { this.fx = target; this.trans = null; }
   }
 
   tick(dt) {
     this.phase += (dt * this.bpm) / 60;
+    let mix = null;
     if (this.trans) {
       const tr = this.trans;
       tr.t += dt;
@@ -110,9 +113,23 @@ export class Engine {
         return o;
       });
       if (k >= 1) this.trans = null;
+      else if (tr.out0.length === this.n) mix = { tr, e };
     }
-    this.out = this.fx.map((f, i) => this._compute(f, i));
+    this.out = mix
+      ? mix.tr.to.map((f, i) => this._mix(mix.tr.out0[i], this._compute(f, i), mix.e))
+      : this.fx.map((f, i) => this._compute(f, i));
     return this.out;
+  }
+
+  _mix(a, b, e) {
+    const o = {};
+    for (const key of KEYS) o[key] = lerp(a[key], b[key], e);
+    o.strobe = b.strobe; // lo strobo non si sfuma: passerebbe da lampi lentissimi
+    if (this.blackout) o.dim = 0;
+    // un faro spento prende subito il colore nuovo (niente lampo del colore vecchio mentre si accende)
+    const c = a.dim < 0.02 ? b : b.dim < 0.02 ? a : o;
+    o.r = c.r; o.g = c.g; o.b = c.b;
+    return o;
   }
 
   _compute(f, i) {

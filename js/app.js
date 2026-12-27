@@ -305,20 +305,18 @@ $('#tap').addEventListener('pointerdown', () => {
 // Le luci restano accese: è il contrario del blackout.
 $('#freeze').onclick = () => {
   const out = engine.out;
-  engine.trans = null;
-  engine.fx = engine.fx.map((f, i) => {
+  const still = engine.fx.map((f, i) => {
     const o = out[i] || f;
     return { ...f, pan: o.pan, tilt: o.tilt, r: o.r, g: o.g, b: o.b, strobe: 0, dim: f.dim > 0.05 ? f.dim : 1 };
   });
-  engine.move = { ...engine.move, type: 'none' };
-  engine.color = { ...engine.color, type: 'none' };
   engine.blackout = false;
+  engine.apply({ fx: still, move: { type: 'none' }, color: { type: 'none' } }, 0.4); // morbido, senza scatto
   $('#blackout').classList.remove('on');
   if (seq.on) setSeq(false);
   stopShow();
   activeScene = -1;
   syncLive();
-  drawScenes();
+  markScene();
   persist();
   $('#freeze').classList.add('hit');
   setTimeout(() => $('#freeze').classList.remove('hit'), 250);
@@ -592,8 +590,14 @@ function recall(i, part = 'all') {
   activeScene = i;
   lastScene = i;
   syncLive();
-  drawScenes();
+  markScene();
   persist();
+}
+// evidenzia la scena accesa senza ridisegnare tutti i tasti (sul tablet bloccherebbe il segnale DMX)
+function markScene() {
+  drawUpdateBtn();
+  document.querySelectorAll('#scenes .scene, #favs .fav').forEach((b) => b.classList.toggle('on', +b.dataset.i === activeScene));
+  if ($('#tab-quiz').classList.contains('on')) drawQuizMap();
 }
 // sovrascrive la scena con le luci come sono adesso (nome e gruppo restano)
 function updateScene(i) {
@@ -624,7 +628,7 @@ function drawLayer() {
 function drawFavs() {
   const favs = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.fav);
   $('#favs').replaceChildren(...(favs.length ? favs.map(([s, i]) => h('button', {
-    class: 'fav' + (i === activeScene ? ' on' : ''),
+    class: 'fav' + (i === activeScene ? ' on' : ''), 'data-i': i,
     style: `--g:linear-gradient(135deg,${sceneColors(s.snap).join(',')})`,
     onclick: () => { stopShow(); recall(i, takeLayer()); },
   }, h('span', {}, s.name))) : [h('div', { class: 'empty' }, 'Nessuna preferita: vai in Scene → Modifica e tocca ☆ sulle scene che usi di più.')]));
@@ -643,7 +647,7 @@ function drawScenes() {
     const fxName = [MOVE_FX.find((m) => m[0] === s.snap.move.type)?.[1], COLOR_FX.find((c) => c[0] === s.snap.color.type)?.[1]]
       .filter((x) => x && x !== 'Fermo' && x !== 'Fisso').join(' · ');
     return h('button', {
-      class: 'scene' + (i === activeScene ? ' on' : ''),
+      class: 'scene' + (i === activeScene ? ' on' : ''), 'data-i': i,
       style: `--g:linear-gradient(135deg,${cols.join(',')})`,
       onclick: () => {
         if (editScenes) {

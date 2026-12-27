@@ -324,21 +324,35 @@ $('#freeze').onclick = () => {
 };
 // tempo automatico dal microfono
 const beat = new BeatDetector();
-beat.onTempo = (bpm) => {
-  // piccoli scarti: avvicinamento morbido; grandi (cambio canzone): salto
-  setBpm(Math.abs(bpm - engine.bpm) > 6 ? bpm : engine.bpm * 0.8 + bpm * 0.2);
+let phaseErr = 0; // battiti da recuperare per cadere sul colpo della musica
+const MIC_LATE = 0.06; // secondi di ritardo tra suono e calcolo
+beat.onTempo = (bpm, ago) => {
+  // piccoli scarti: avvicinamento morbido; grandi (cambio canzone): salto. Niente persist: arriva 2 volte al secondo
+  engine.bpm = Math.abs(bpm - engine.bpm) > 6 ? bpm : engine.bpm * 0.7 + bpm * 0.3;
+  $('#bpmVal').textContent = Math.round(engine.bpm);
+  const e = ago + (MIC_LATE * engine.bpm) / 60 - engine.phase;
+  phaseErr = e - Math.round(e);
 };
-beat.onBeat = () => {
-  // riallinea il battito degli effetti al colpo di cassa
-  const frac = engine.phase - Math.round(engine.phase);
-  if (Math.abs(frac) < 0.35) engine.phase -= frac * 0.3;
-  $('#mic').classList.add('hit');
-  setTimeout(() => $('#mic').classList.remove('hit'), 90);
-};
+beat.onState = () => micUi();
+// recupera il ritardo poco alla volta (mai all'indietro: gli effetti farebbero uno scatto)
+function followBeat(dt) {
+  if (!beat.on) { phaseErr = 0; return; }
+  const max = (0.15 * dt * engine.bpm) / 60;
+  const d = Math.max(-max, Math.min(max, phaseErr));
+  engine.phase += d;
+  phaseErr -= d;
+}
+let micBeat = 0;
+function drawMicBeat() { // il tasto pulsa sul battito trovato
+  const hit = beat.on && beat.locked && ((engine.phase % 1) + 1) % 1 < 0.2;
+  if (hit !== micBeat) { micBeat = hit; $('#mic').classList.toggle('hit', hit); }
+}
 function micUi() {
   $('#mic').classList.toggle('on', beat.on);
+  $('#mic').classList.toggle('wait', beat.on && !beat.locked);
+  $('#mic').textContent = !beat.on ? '🎤 AUTO' : beat.locked ? '🎤 A TEMPO' : '🎤 ASCOLTO…';
   $('#seqMic').classList.toggle('on', beat.on);
-  $('#seqMic').textContent = beat.on ? '🎤 Segue la musica ✓' : '🎤 Segui la musica';
+  $('#seqMic').textContent = !beat.on ? '🎤 Segui la musica' : beat.locked ? '🎤 A tempo di musica ✓' : '🎤 Ascolto… ritmo non trovato';
 }
 async function toggleMic(want = !beat.on) {
   if (!want) { if (beat.on) { beat.stop(); toast('Tempo manuale'); } micUi(); return; }
@@ -346,7 +360,9 @@ async function toggleMic(want = !beat.on) {
   if (!BeatDetector.supported()) return toast('Microfono non disponibile in questo browser');
   try {
     await beat.start();
-    toast('Ascolto la musica: il tempo si regola da solo');
+    toast(seq.on || engine.move.type !== 'none' || engine.color.type !== 'none'
+      ? 'Ascolto la musica: serve qualche secondo per trovare il ritmo'
+      : 'Ascolto la musica. Questa scena è ferma: scegline una con effetti o avvia il Pilota automatico');
   } catch (e) {
     toast('Microfono non autorizzato: ' + (e.message || e));
   }
@@ -1301,6 +1317,8 @@ function step(now) {
   const dt = Math.max(0, Math.min(0.25, (now - last) / 1000));
   last = now;
 
+  followBeat(dt);
+  drawMicBeat();
   if (seq.on) {
     const step = Math.floor(engine.phase / cfg.seqBeats);
     if (step !== seq.last) { seq.last = step; seqNext(); }

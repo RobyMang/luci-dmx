@@ -1,12 +1,87 @@
-// Tempo automatico dalla musica: ascolta il microfono del tablet, trova i colpi di cassa
-// e ricava i BPM. Funziona meglio con la musica a volume da festa e il tablet non in tasca.
+// Tempo automatico dalla musica: ascolta il microfono del tablet e ricava BPM e posizione del battito.
+// Non guarda solo la cassa (i microfoni dei tablet i bassi li sentono poco) e non dipende dal volume:
+// misura gli "attacchi" su tutte le frequenze e cerca ogni quanto si ripetono.
+
+const HZ = 50; // campioni al secondo della curva degli attacchi
+const LEN = HZ * 8; // memoria: 8 secondi
+const BANDS = [60, 120, 200, 320, 500, 800, 1300, 2100, 3400, 5500];
+const MIN_BPM = 70, MAX_BPM = 170;
+const MIN_CONF = 0.16; // sotto: non c'è un ritmo chiaro (silenzio, voci, brusio)
+
+// Parte di solo calcolo: riceve i livelli (dB) delle bande e restituisce il tempo.
+export class TempoTracker {
+  constructor() { this.env = []; this.prev = []; this.t0 = null; this.acc = 0; this.n = 0; }
+
+  push(ms, db) {
+    // attacco = quanto sale il suono rispetto a ~50 ms fa (in dB: uguale a volume alto o basso)
+    const old = this.prev[0];
+    let flux = 0;
+    if (old) db.forEach((v, i) => { flux += Math.min(20, Math.max(0, v - old[i] - 1)) * (i < 3 ? 1.5 : 1); });
+    this.prev.push(db);
+    if (this.prev.length > 3) this.prev.shift();
+    // curva a passo costante, anche se il tablet a volte ritarda
+    if (this.t0 === null) this.t0 = ms;
+    this.acc += flux; this.n++;
+    const val = this.acc / this.n;
+    if (ms - this.t0 > 1000) { this.env = []; this.t0 = ms; } // buco lungo: si riparte
+    let wrote = false;
+    while (ms - this.t0 >= 1000 / HZ) { this.env.push(val); this.t0 += 1000 / HZ; wrote = true; }
+    if (wrote) { this.acc = 0; this.n = 0; }
+    while (this.env.length > LEN) this.env.shift();
+    return flux;
+  }
+
+  // -> { bpm, conf, ago } (ago = battiti passati dall'ultimo colpo) oppure null
+  estimate() {
+    const N = this.env.length;
+    if (N < HZ * 4) return null;
+    const mean = this.env.reduce((a, b) => a + b, 0) / N;
+    const raw = this.env.map((v) => v - mean);
+    const x = raw.map((v, i) => 0.25 * (raw[i - 1] ?? v) + 0.5 * v + 0.25 * (raw[i + 1] ?? v));
+    let e0 = 0;
+    for (const v of x) e0 += v * v;
+    e0 /= N;
+    if (e0 < 1e-6) return null;
+    const maxLag = Math.min(N - HZ, Math.ceil((4 * 60 * HZ) / MIN_BPM) + 1);
+    const ac = new Float32Array(maxLag + 1);
+    for (let l = 1; l <= maxLag; l++) {
+      let s = 0;
+      for (let i = l; i < N; i++) s += x[i] * x[i - l];
+      ac[l] = s / (N - l) / e0;
+    }
+    let best = null;
+    for (let bpm = MIN_BPM; bpm <= MAX_BPM; bpm += 0.5) {
+      const p = (60 * HZ) / bpm;
+      let s = 0, k = 0;
+      for (let m = 1; m <= 4; m++) { // il ritmo deve ripetersi dopo 1, 2, 3 e 4 battiti
+        const q = m * p, i = Math.floor(q);
+        if (i + 1 > maxLag) break;
+        s += ac[i] + (ac[i + 1] - ac[i]) * (q - i); k++;
+      }
+      if (!k) continue;
+      const conf = s / k;
+      const score = conf * Math.exp(-0.5 * (Math.log2(bpm / 118) / 0.7) ** 2); // tra doppio e metà, preferisce il ballabile
+      if (!best || score > best.score) best = { bpm, conf, score };
+    }
+    if (!best || best.conf < MIN_CONF) return null;
+    // dove cade il battito: lo spostamento che raccoglie più attacchi
+    const p = (60 * HZ) / best.bpm;
+    let ago = 0, top = -Infinity;
+    for (let o = 0; o < p; o += 0.5) {
+      let s = 0, w = 1;
+      for (let q = N - 1 - o; q >= 1; q -= p) { const i = Math.floor(q); s += w * (x[i] + ((x[i + 1] ?? x[i]) - x[i]) * (q - i)); w *= 0.9; }
+      if (s > top) { top = s; ago = o; }
+    }
+    return { bpm: best.bpm, conf: best.conf, ago: ago / p };
+  }
+}
 
 export class BeatDetector {
   constructor() {
     this.on = false;
-    this.onBeat = () => {}; // chiamata a ogni colpo rilevato
-    this.onTempo = () => {}; // chiamata quando il tempo stimato è affidabile (bpm)
-    this.level = 0; // 0..1, livello dei bassi (per il misuratore)
+    this.locked = false; // true = ha trovato il ritmo
+    this.onTempo = () => {}; // (bpm, ago) mentre il ritmo è riconosciuto
+    this.onState = () => {}; // quando trova o perde il ritmo
   }
 
   static supported() {
@@ -18,73 +93,51 @@ export class BeatDetector {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const src = this.ctx.createMediaStreamSource(this.stream);
-    // solo i bassi (cassa): sotto i 150 Hz
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 150;
     this.an = this.ctx.createAnalyser();
-    this.an.fftSize = 1024;
-    src.connect(lp).connect(this.an);
-    this.buf = new Float32Array(this.an.fftSize);
-    this.hist = []; // energia recente
-    this.onsets = []; // tempi dei colpi (ms)
-    this.lastBeat = 0;
+    this.an.fftSize = 2048;
+    this.an.smoothingTimeConstant = 0;
+    this.ctx.createMediaStreamSource(this.stream).connect(this.an);
+    this.spec = new Float32Array(this.an.frequencyBinCount);
+    const hz = this.ctx.sampleRate / this.an.fftSize;
+    this.edges = BANDS.slice(1).map((f, i) => [Math.max(1, Math.round(BANDS[i] / hz)), Math.max(2, Math.round(f / hz))]);
+    this.tr = new TempoTracker();
+    this.last = 0;
+    this.lastOk = 0;
+    this.cand = null;
+    this.locked = false;
     this.on = true;
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {}); // alcuni tablet lo aprono in pausa
     this._tick();
   }
 
   stop() {
     this.on = false;
+    this.locked = false;
     clearTimeout(this.timer);
     this.stream?.getTracks().forEach((t) => t.stop());
     this.ctx?.close().catch(() => {});
-    this.level = 0;
   }
 
   _tick() {
     if (!this.on) return;
-    this.an.getFloatTimeDomainData(this.buf);
-    let e = 0;
-    for (const v of this.buf) e += v * v;
-    e = Math.sqrt(e / this.buf.length);
     const now = performance.now();
-
-    // soglia adattiva: media + 1,4 deviazioni dell'ultimo secondo circa
-    this.hist.push(e);
-    if (this.hist.length > 60) this.hist.shift();
-    const mean = this.hist.reduce((a, b) => a + b, 0) / this.hist.length;
-    const sd = Math.sqrt(this.hist.reduce((a, b) => a + (b - mean) ** 2, 0) / this.hist.length);
-    const peak = Math.max(...this.hist, 1e-4);
-    this.level = Math.min(1, e / peak);
-
-    if (e > mean + 1.4 * sd && e > 0.01 && now - this.lastBeat > 280) {
-      this.lastBeat = now;
-      this.onsets.push(now);
-      this.onsets = this.onsets.filter((t) => now - t < 8000);
-      this.onBeat();
-      this._estimate();
+    this.an.getFloatFrequencyData(this.spec);
+    this.tr.push(now, this.edges.map(([a, b]) => {
+      let s = 1e-11; // -110 dB: silenzio
+      for (let i = a; i < b; i++) s += 10 ** (this.spec[i] / 10);
+      return 10 * Math.log10(s);
+    }));
+    if (now - this.last > 500) {
+      this.last = now;
+      const r = this.tr.estimate();
+      // vale solo se due stime di fila sono d'accordo
+      if (r && this.cand && Math.abs(r.bpm - this.cand) < 4) {
+        this.lastOk = now;
+        if (!this.locked) { this.locked = true; this.onState(); }
+        this.onTempo(r.bpm, r.ago);
+      } else if (this.locked && now - this.lastOk > 5000) { this.locked = false; this.onState(); }
+      this.cand = r?.bpm ?? null;
     }
     this.timer = setTimeout(() => this._tick(), 16);
-  }
-
-  // BPM dagli intervalli tra i colpi: riportati tra 80 e 160 e votati
-  _estimate() {
-    const t = this.onsets;
-    if (t.length < 6) return;
-    const votes = new Map();
-    for (let i = 1; i < t.length; i++) {
-      for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
-        let bpm = 60000 / (t[i] - t[j]);
-        if (bpm < 40 || bpm > 400) continue;
-        while (bpm < 80) bpm *= 2;
-        while (bpm > 160) bpm /= 2;
-        const key = Math.round(bpm);
-        for (const k of [key - 1, key, key + 1]) votes.set(k, (votes.get(k) || 0) + (k === key ? 2 : 1));
-      }
-    }
-    let best = 0, score = 0, total = 0;
-    for (const [k, v] of votes) { total += v; if (v > score) { score = v; best = k; } }
-    if (best && score / total > 0.12) this.onTempo(best);
   }
 }

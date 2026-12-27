@@ -262,6 +262,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 
 
 .bpm .mic { font-size: 12px; }
 .bpm .mic.on { background: linear-gradient(135deg, #1d6a4f, #2bd99a); color: #04140e; }
+.bpm .mic.on.wait { background: linear-gradient(135deg, #6a4a1d, #d99a2b); }
 .bpm .mic.on.hit { background: #fff; }
 @media (max-width: 640px) { .bpm .mic { padding: 0 8px; } }
 

@@ -464,3 +464,5 @@ body.locked #posEdit { display: none; }
 :root[data-theme=consolle] .chip.on, :root[data-theme=consolle] .vf.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 :root[data-theme=consolle] .xy { --grid: color-mix(in srgb, var(--accent) 10%, transparent); }
 :root[data-theme=consolle] .bpm .tap.hit { background: var(--accent); color: #03140f; }
+
+.brand .ver { margin-left: 6px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 10px; letter-spacing: .04em; }

@@ -8,6 +8,9 @@ import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
 import { SHOWS, ShowPlayer } from './shows.js';
 import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js';
 
+// versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
+export const APP_VERSION = 'v28.12 · 17:00';
+
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
 const store = {
@@ -1532,6 +1535,7 @@ drawQuizMap();
 drawQuizHow();
 drawGame();
 drawPista();
+$('#appVer').textContent = APP_VERSION;
 quizConnect();
 updatePill();
 autoConnect();

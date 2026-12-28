@@ -1,15 +1,15 @@
-import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-1900';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-1900';
-import { everyTick } from './clock.js?v=2812-1900';
-import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-1900';
-import { Stage, defaultLayout } from './viz.js?v=2812-1900';
-import { BeatDetector } from './beat.js?v=2812-1900';
-import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-1900';
-import { SHOWS, ShowPlayer } from './shows.js?v=2812-1900';
-import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-1900';
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-1930';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-1930';
+import { everyTick } from './clock.js?v=2812-1930';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-1930';
+import { Stage, defaultLayout } from './viz.js?v=2812-1930';
+import { BeatDetector } from './beat.js?v=2812-1930';
+import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-1930';
+import { SHOWS, ShowPlayer } from './shows.js?v=2812-1930';
+import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-1930';
 
 // versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
-export const APP_VERSION = 'v28.12 · 19:00';
+export const APP_VERSION = 'v28.12 · 19:30';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -101,17 +101,16 @@ if (!cfg.favInit) {
 }
 
 if (cfg.favRev < 1) cfg.favRev = 1;
+// scene della tombola tra le preferite (una volta sola; dalla 4 anche dove erano state saltate)
+if (cfg.favRev < 2 || (cfg.favRev < 4 && !cfg.scenes.some((s) => s.group === 'tombola' && s.fav))) {
+  for (const s of cfg.scenes) if (s.group === 'tombola') s.fav = true;
+}
 // scene nuove da ballo tra le preferite (una volta sola)
 if (cfg.favRev < 3) {
   const NEW = ['Ballyhoo', 'Fulmini', 'Pista illuminata', 'Cambio di lato', 'Occhio di bue'];
   for (const s of cfg.scenes) if (NEW.includes(s.name)) s.fav = true;
-  cfg.favRev = 3;
 }
-// scene della tombola tra le preferite (una volta sola)
-if (cfg.favRev < 2) {
-  for (const s of cfg.scenes) if (s.group === 'tombola') s.fav = true;
-  cfg.favRev = 2;
-}
+cfg.favRev = Math.max(cfg.favRev, 4);
 
 defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
 const N = cfg.patch.length;
@@ -262,9 +261,19 @@ function dropOut(out) {
   if (b < 0) return out;
   if (b < 1) return out.map((o) => ({ ...o, dim: 0 }));
   if (b < 5) return out.map((o) => ({ ...o, dim: 1, strobe: 0.75, r: 1, g: 1, b: 1 }));
+  endDrop();
+  return out;
+}
+function endDrop() {
   drop = null;
   document.querySelectorAll('.dropBtn').forEach((x) => x.classList.remove('on'));
-  return out;
+}
+// STOP, giochi e spettacoli usano sempre tutti i fari: via DROP e "solo sinistra / destra"
+function resetPista() {
+  endDrop();
+  if (cfg.side === 'all') return;
+  cfg.side = 'all';
+  drawPista();
 }
 function bumpOut(out) {
   out = dropOut(out);
@@ -352,6 +361,7 @@ $('#freeze').onclick = () => {
     return { ...f, pan: o.pan, tilt: o.tilt, r: o.r, g: o.g, b: o.b, strobe: 0, dim: f.dim > 0.05 ? f.dim : 1 };
   });
   engine.blackout = false;
+  resetPista();
   engine.apply({ fx: still, move: { type: 'none' }, color: { type: 'none' } }, 0.4); // morbido, senza scatto
   $('#blackout').classList.remove('on');
   autoWait = false;
@@ -434,6 +444,7 @@ $('#seqMic').onclick = () => toggleMic();
 
 $('#blackout').onclick = () => {
   engine.blackout = !engine.blackout;
+  endDrop();
   $('#blackout').classList.toggle('on', engine.blackout);
 };
 
@@ -802,7 +813,7 @@ const drawSeqGroup = () => $('#seqGroup').replaceChildren(h('div', { class: 'ctl
   seg([['all', 'Tutte'], ['fav', '★ Preferite'], ...GROUPS.filter(([g]) => g !== 'colori' && g !== 'quiz' && g !== 'tombola')], cfg.seqGroup, (v) => { cfg.seqGroup = v; seq.last = -1; persist(); })));
 drawSeqGroup();
 // AUTO sceglie da solo: niente strobo e flash (chi li vuole li tocca, o usa ▶ Avvia)
-const flashes = (s) => s.snap.color?.type === 'flash' || s.snap.fx.some((f) => f.strobe > 0.01);
+const flashes = (s) => ['flash', 'lightning'].includes(s.snap.color?.type) || s.snap.fx.some((f) => f.strobe > 0.01);
 const seqList = () => cfg.scenes.map((s, i) => [s, i])
   .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup))
   .filter(([s]) => !autoSeq || !flashes(s)).map(([, i]) => i);
@@ -1193,6 +1204,7 @@ function drawShows() {
     onclick: () => {
       if (player.show === sh) { stopShow(); return; }
       if (seq.on) setSeq(false);
+      resetPista();
       engine.blackout = false;
       $('#blackout').classList.remove('on');
       player.start(sh);
@@ -1224,6 +1236,7 @@ function quizCue(key, force = false) {
   autoWait = false;
   if (seq.on) setSeq(false);
   stopShow();
+  resetPista();
   engine.blackout = false;
   $('#blackout').classList.remove('on');
   const f = cfg.fade;

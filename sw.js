@@ -5,7 +5,7 @@ const FILES = ['./', 'index.html', 'styles.css', 'manifest.json', 'icon.svg',
   'js/app.js', 'js/dmx.js', 'js/engine.js', 'js/fixtures.js', 'js/presets.js', 'js/viz.js', 'js/beat.js', 'js/shows.js', 'js/quiz.js', 'js/clock.js'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
@@ -26,6 +26,16 @@ self.addEventListener('fetch', (e) => {
       if (res.ok) cache.put(req, res.clone());
       return res;
     } catch {
+      // prima la copia della versione giusta (?v=…): senza, tornerebbe fuori quella più vecchia
+      const exact = await cache.match(req);
+      if (exact) return exact;
+      // versione nuova mai salvata: con internet lento la aspettiamo, per non mischiare file vecchi e nuovi
+      if (url.search) {
+        try {
+          const res = await fetch(req, { cache: 'no-store' });
+          if (res.ok) { cache.put(req, res.clone()); return res; }
+        } catch {}
+      }
       return (await cache.match(req, { ignoreSearch: true })) ||
         (req.mode === 'navigate' && (await cache.match('index.html'))) ||
         Response.error();

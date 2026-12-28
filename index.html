@@ -8,7 +8,7 @@
   <title>Luci DMX</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=2812-1930">
+  <link rel="stylesheet" href="styles.css?v=2812-2000">
 </head>
 <body>
   <header class="top">
@@ -34,8 +34,15 @@
     <button class="btn" id="cableSim">Usa solo simulatore</button>
   </div>
 
+  <div class="alert" id="macAlert" hidden>
+    <b>⚠ MAC SCOLLEGATO</b><span>Le luci non seguono più il gioco e restano sull'ultima scena. Controlla il Wi‑Fi: si riaggancia da solo. Intanto comanda tu.</span>
+    <button class="btn" id="macKeys">Tasti a mano</button>
+    <button class="btn" id="macHide">Nascondi</button>
+  </div>
+
   <nav class="tabs">
     <button data-tab="live" class="on">Live</button>
+    <button data-tab="serata">⭐ Serata</button>
     <button data-tab="pista">💃 Pista</button>
     <button data-tab="scene">Scene</button>
     <button data-tab="quiz">🎲 Giochi <i class="qdot" id="quizDot"></i></button>
@@ -102,6 +109,14 @@
           <div class="fxgrid" id="colorFx"></div>
           <div id="colorCtl"></div>
         </div>
+      </div>
+    </section>
+
+    <!-- SERATA: pochi tasti molto grandi -->
+    <section id="tab-serata" class="tab">
+      <div class="card">
+        <h3>Serata <small>i tasti che usi di più, grandi</small> <button class="btn sm" id="serataEdit"></button></h3>
+        <div class="skeys" id="serataKeys"></div>
       </div>
     </section>
 
@@ -256,6 +271,6 @@
   <div class="toast" id="toast"></div>
   <div class="countdown" id="countdown" hidden></div>
   <div class="screen-dim" id="screenDim"></div>
-  <script type="module" src="js/app.js?v=2812-1930"></script>
+  <script type="module" src="js/app.js?v=2812-2000"></script>
 </body>
 </html>

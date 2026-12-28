@@ -17,17 +17,19 @@ self.addEventListener('fetch', (e) => {
   if (!url.pathname.startsWith(new URL(self.registration.scope).pathname)) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    // la pagina ha una sola copia salvata, sempre l'ultima, qualunque cosa ci sia dopo il "?"
+    const key = req.mode === 'navigate' ? self.registration.scope : req;
     try {
       // il Mac risponde in pochi ms; se non c'è (niente Wi‑Fi) non aspettiamo più di 1,5 s
       const ctl = new AbortController();
       const timer = setTimeout(() => ctl.abort(), 1500);
       const res = await fetch(req, { signal: ctl.signal, cache: 'no-store' });
       clearTimeout(timer);
-      if (res.ok) cache.put(req, res.clone());
+      if (res.ok) cache.put(key, res.clone());
       return res;
     } catch {
       // prima la copia della versione giusta (?v=…): senza, tornerebbe fuori quella più vecchia
-      const exact = await cache.match(req);
+      const exact = await cache.match(key);
       if (exact) return exact;
       // versione nuova mai salvata: con internet lento la aspettiamo, per non mischiare file vecchi e nuovi
       if (url.search) {

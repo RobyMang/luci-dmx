@@ -76,12 +76,38 @@ export class TempoTracker {
   }
 }
 
+// Quanto spinge la canzone rispetto a sé stessa: 'calma' | 'media' | 'forte'.
+// Confronta il volume degli ultimi secondi con quello dell'ultimo minuto: non conta quanto è alto l'impianto.
+export class EnergyTracker {
+  constructor() { this.level = 'media'; this.fast = this.slow = null; this.age = 0; this.held = 0; this.ms = null; }
+  push(ms, db) {
+    const dt = this.ms === null ? 0 : Math.min(0.25, (ms - this.ms) / 1000);
+    this.ms = ms;
+    const loud = 10 * Math.log10(db.reduce((s, v) => s + 10 ** (v / 10), 0));
+    if (loud < -90) return this.level; // silenzio tra una canzone e l'altra: non conta
+    if (this.fast === null) this.fast = this.slow = loud;
+    this.age += dt; this.held += dt;
+    this.fast += (loud - this.fast) * (1 - Math.exp(-dt / 1.5));
+    this.slow += (loud - this.slow) * (1 - Math.exp(-dt / Math.min(40, 3 + this.age)));
+    const d = this.fast - this.slow, was = this.level;
+    if (this.age < 8 || this.held < (d > 2 ? 0.5 : 4)) return this.level; // quando riparte forte, subito
+    // per uscire da un livello serve meno che per entrarci: così non va avanti e indietro
+    if (d < -3.5) this.level = 'calma';
+    else if (d > 2) this.level = 'forte';
+    else if ((was === 'calma' && d > -2) || (was === 'forte' && d < 1)) this.level = 'media';
+    if (this.level !== was) this.held = 0;
+    return this.level;
+  }
+}
+
 export class BeatDetector {
   constructor() {
     this.on = false;
     this.locked = false; // true = ha trovato il ritmo
     this.onTempo = () => {}; // (bpm, ago) mentre il ritmo è riconosciuto
     this.onState = () => {}; // quando trova o perde il ritmo
+    this.energy = 'media';
+    this.onEnergy = () => {}; // (livello, livello di prima)
   }
 
   static supported() {
@@ -101,6 +127,8 @@ export class BeatDetector {
     const hz = this.ctx.sampleRate / this.an.fftSize;
     this.edges = BANDS.slice(1).map((f, i) => [Math.max(1, Math.round(BANDS[i] / hz)), Math.max(2, Math.round(f / hz))]);
     this.tr = new TempoTracker();
+    this.en = new EnergyTracker();
+    this.energy = 'media';
     this.last = 0;
     this.lastOk = 0;
     this.cand = null;
@@ -122,11 +150,15 @@ export class BeatDetector {
     if (!this.on) return;
     const now = performance.now();
     this.an.getFloatFrequencyData(this.spec);
-    this.tr.push(now, this.edges.map(([a, b]) => {
+    const db = this.edges.map(([a, b]) => {
       let s = 1e-11; // -110 dB: silenzio
       for (let i = a; i < b; i++) s += 10 ** (this.spec[i] / 10);
       return 10 * Math.log10(s);
-    }));
+    });
+    this.tr.push(now, db);
+    const was = this.energy;
+    this.energy = this.en.push(now, db);
+    if (this.energy !== was) this.onEnergy(this.energy, was);
     if (now - this.last > 500) {
       this.last = now;
       const r = this.tr.estimate();

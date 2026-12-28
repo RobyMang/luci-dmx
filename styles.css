@@ -473,3 +473,22 @@ body.locked #posEdit { display: none; }
 .pal:active { transform: scale(.97); }
 .bkrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .bkrow small { color: var(--muted); }
+
+/* ---------- serata ---------- */
+.skeys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.skey { position: relative; isolation: isolate; overflow: hidden; min-height: 150px; border-radius: 18px; border: 1px solid var(--line);
+  background: var(--panel2); color: var(--text); font-size: 22px; font-weight: 800; padding: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; text-shadow: 0 1px 6px rgba(0, 0, 0, .7); }
+.skey::before { content: ""; position: absolute; inset: 0; background: var(--g, none); opacity: .32; z-index: -1; }
+.skey.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent); }
+.skey.on::before { opacity: .6; }
+button.skey:active { transform: scale(.97); }
+.skey small { font-size: 14px; font-weight: 600; }
+.skey.auto { border: 2px solid var(--accent2); }
+.skey.edit select { width: 100%; min-height: 48px; font-size: 16px; }
+.skey.empty { font-size: 15px; color: var(--muted); }
+body.locked #serataEdit { display: none; }
+@media (max-width: 700px) { .skeys { grid-template-columns: repeat(2, 1fr); } .skey { min-height: 120px; font-size: 18px; } }
+.energy[data-level=calma] { color: #6fb6ff; }
+.energy[data-level=forte] { color: var(--accent2); }
+#macAlert { z-index: 29; }

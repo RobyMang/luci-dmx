@@ -1,15 +1,15 @@
-import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-1930';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-1930';
-import { everyTick } from './clock.js?v=2812-1930';
-import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-1930';
-import { Stage, defaultLayout } from './viz.js?v=2812-1930';
-import { BeatDetector } from './beat.js?v=2812-1930';
-import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-1930';
-import { SHOWS, ShowPlayer } from './shows.js?v=2812-1930';
-import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-1930';
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-2000';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-2000';
+import { everyTick } from './clock.js?v=2812-2000';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-2000';
+import { Stage, defaultLayout } from './viz.js?v=2812-2000';
+import { BeatDetector } from './beat.js?v=2812-2000';
+import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-2000';
+import { SHOWS, ShowPlayer } from './shows.js?v=2812-2000';
+import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-2000';
 
 // versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
-export const APP_VERSION = 'v28.12 · 19:30';
+export const APP_VERSION = 'v28.12 · 20:00';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -62,6 +62,9 @@ const cfg = {
   favInit: !!saved.favInit,
   layoutRev: 3,
   favRev: saved.favRev || 0,
+  serata: saved.serata || ['Luce di servizio', 'Tombola · cartelle', 'Tombola · si gioca', 'Tombola · pausa',
+    'Tombola · premiazione', 'Disco party', 'Lento romantico', 'Fine serata'], // pagina Serata: scene dei tasti grandi
+  energy: saved.energy ?? true, // AUTO: scene più calme o più forti secondo la musica
   groupDim: { head: 1, par: 1, ...(saved.groupDim || {}) }, // cursori per tipo di faro
   positions: saved.positions || null, // posizioni salvate delle teste: { name, link, p:[[pan,tilt]…] }
   quiz: { on: false, url: '', level: 1, fade: 1, buzzFlash: true, answerFlash: true, tick: true, numFlash: true, map: {}, ...(saved.quiz || {}) },
@@ -225,6 +228,7 @@ document.querySelectorAll('.tabs button').forEach((b) =>
     if (b.dataset.tab !== 'test') stopProva();
     if (b.dataset.tab === 'quiz') { drawQuizMap(); drawQuizStatus(); drawGame(); }
     if (b.dataset.tab === 'pista') drawPista();
+    if (b.dataset.tab === 'serata') drawSerata();
   }));
 
 // ---------- tasti "tieni premuto" (più dita insieme: vince l'ultimo premuto) ----------
@@ -303,6 +307,7 @@ function setLocked(on) {
     if (cur === 'test' || cur === 'setup') document.querySelector('.tabs button[data-tab=live]').click();
     if (editScenes) $('#editScenes').click();
     if (posEdit) { posEdit = false; drawPositions(); }
+    if (serataEdit) { serataEdit = false; drawSerata(); }
     stopProva();
     if (stage.editing) setLayoutEdit(false);
   }
@@ -417,6 +422,7 @@ function drawMicBeat() { // il tasto pulsa sul battito trovato
   if (hit !== micBeat) { micBeat = hit; $('#mic').classList.toggle('hit', hit); }
 }
 function micUi() {
+  drawEnergy();
   $('#mic').classList.toggle('on', beat.on);
   $('#mic').classList.toggle('wait', beat.on && !beat.locked);
   $('#mic').textContent = !beat.on ? '🎤 AUTO' : beat.locked ? '🎤 A TEMPO' : '🎤 ASCOLTO…';
@@ -693,7 +699,7 @@ function recall(i, part = 'all') {
 // evidenzia la scena accesa senza ridisegnare tutti i tasti (sul tablet bloccherebbe il segnale DMX)
 function markScene() {
   drawUpdateBtn();
-  document.querySelectorAll('#scenes .scene, #favs .fav, #pistaScenes .pscene').forEach((b) => b.classList.toggle('on', +b.dataset.i === activeScene));
+  document.querySelectorAll('#scenes .scene, #favs .fav, #pistaScenes .pscene, #serataKeys .skey[data-i]').forEach((b) => b.classList.toggle('on', +b.dataset.i === activeScene));
   const ns = document.querySelector('#gameBox .now-scene b');
   if (ns) ns.textContent = cfg.scenes[activeScene]?.name || '—';
   if ($('#tab-quiz').classList.contains('on')) drawQuizMap();
@@ -817,9 +823,34 @@ const flashes = (s) => ['flash', 'lightning'].includes(s.snap.color?.type) || s.
 const seqList = () => cfg.scenes.map((s, i) => [s, i])
   .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup))
   .filter(([s]) => !autoSeq || !flashes(s)).map(([, i]) => i);
+// quanto è "forte" una scena: ampiezza e velocità del movimento + effetto dei colori
+const FX_PUSH = { none: 0, breathe: 0.2, wave: 0.5, rainbow: 0.5, sides: 0.7, alternate: 0.8, heartbeat: 1, pingpong: 1, chase: 1, random: 1, flash: 1.4, lightning: 1.4 };
+function scenePush(s) {
+  const m = s.snap.move || {}, c = s.snap.color || {};
+  return (m.type && m.type !== 'none' ? (m.size || 0) * Math.min(2, m.rate || 0) : 0)
+    + (FX_PUSH[c.type || 'none'] ?? 0.6) * Math.min(1.5, 0.5 + (c.rate || 0) / 2);
+}
+// AUTO: musica calma = la metà più tranquilla delle scene del genere, musica forte = la metà più mossa
+function energyList(list) {
+  if (!autoSeq || !cfg.energy || !beat.on || beat.energy === 'media' || list.length < 4) return list;
+  const by = list.slice().sort((a, b) => scenePush(cfg.scenes[a]) - scenePush(cfg.scenes[b]));
+  const half = Math.ceil(by.length / 2);
+  return beat.energy === 'calma' ? by.slice(0, half) : by.slice(-half);
+}
+let energyTurn = false; // la musica è cambiata: al prossimo battito cambia anche la scena
+beat.onEnergy = () => {
+  energyTurn = autoSeq && seq.on && cfg.energy;
+  drawEnergy();
+};
+function drawEnergy() {
+  const t = !beat.on ? '' : `Musica adesso: ${beat.energy}`;
+  document.querySelectorAll('.energy').forEach((e) => { e.textContent = t; e.dataset.level = beat.energy; });
+}
 function seqNext() {
-  const list = seqList();
+  const list = energyList(seqList());
   if (!list.length) return;
+  seq.at = engine.phase;
+  energyTurn = false;
   let next;
   if (cfg.seqRandom && list.length > 1) {
     const others = list.filter((i) => i !== activeScene);
@@ -835,7 +866,8 @@ function setSeq(on, auto = false) {
   $('#seqToggle').textContent = seq.on ? '■ Ferma' : '▶ Avvia';
   $('#seqToggle').classList.toggle('on', seq.on);
   if (on) { stopShow(); seqNext(); }
-  if (typeof drawPista === 'function' && $('#tab-pista')?.classList.contains('on')) drawPista();
+  if ($('#tab-pista').classList.contains('on')) drawPista();
+  if ($('#tab-serata').classList.contains('on')) drawSerata();
 }
 $('#seqToggle').onclick = () => setSeq(!seq.on);
 
@@ -1219,6 +1251,16 @@ let quizMoment = null; // momento attuale del gioco
 let quizFlash = null; // { rgb:[r,g,b], until, strobe } lampo sopra la scena
 let quizBuzzed = null;
 let lastDrawn = null; // tombola: quanti numeri erano usciti
+// tombola in piedi: dopo un premio, una pausa o un "Annulla" le teste NON indicano di nuovo la direzione
+// del vecchio numero (la gente si sposterebbe due volte): si torna a "si gioca" fino al numero dopo
+let walkDone = false, walkN = null;
+function walkTrack(st) {
+  const n = st.estratti || 0;
+  if (st.phase === 'final' || st.phase === 'paused' || (walkN !== null && n < walkN)) walkDone = true;
+  if (st.phase === 'drum' || st.phase === 'lobby' || (walkN !== null && n > walkN)) walkDone = false;
+  walkN = n;
+}
+const tMoment = (st) => tombolaMoment(walkDone && st.phase === 'reveal' ? { ...st, walk: false } : st);
 const isTombola = () => quiz.state?.gioco === 'tombola';
 const gameName = () => (isTombola() ? 'tombola' : 'quiz');
 const quizScene = (key) => {
@@ -1237,6 +1279,7 @@ function quizCue(key, force = false) {
   if (seq.on) setSeq(false);
   stopShow();
   resetPista();
+  if (cfg.speed !== 1) { cfg.speed = engine.speed = 1; drawPista(); } // "Doppia" / "Metà" valgono solo per ballare
   engine.blackout = false;
   $('#blackout').classList.remove('on');
   const f = cfg.fade;
@@ -1263,7 +1306,8 @@ quiz.onState = (st) => {
   // la pagina passa da sola al gioco acceso sul Mac (se non sei in "Ballo")
   const g = tombola ? 'tombola' : 'cervellone';
   if (cfg.game !== 'ballo' && cfg.game !== g) { cfg.game = g; persist(); drawGame(); }
-  const m = tombola ? tombolaMoment(st) : momentOf(st.phase);
+  if (tombola) walkTrack(st);
+  const m = tombola ? tMoment(st) : momentOf(st.phase);
   const changed = m !== quizMoment;
   quizMoment = m;
   if (changed && m) quizCue(m);
@@ -1314,6 +1358,36 @@ function quizBase() {
   if (u) return /^https?:\/\//.test(u) ? u : 'http://' + u;
   return /^\/luci(\/|$)/.test(location.pathname) ? location.origin : '';
 }
+// ---------- il Mac risponde? (se sparisce dal Wi‑Fi il flusso /events non se ne accorge: glielo chiediamo noi) ----------
+let macMiss = 0, macLost = false, macHide = false;
+const MAC_EVERY = 4000;
+async function checkMac() {
+  const base = quizBase();
+  if (!cfg.quiz.on || !base || (base.startsWith('http:') && location.protocol === 'https:')) { macMiss = 0; setMacLost(false); return; }
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 3000);
+  try {
+    // basta una risposta qualsiasi: vale anche per il Cervellone
+    await fetch(base.replace(/\/$/, '') + '/stato', { mode: 'no-cors', cache: 'no-store', signal: ctl.signal });
+    macMiss = 0;
+    // di nuovo raggiungibile: riapriamo il collegamento, quello vecchio può essere rimasto muto
+    if (macLost || quiz.status === 'error') quizConnect();
+    setMacLost(false);
+  } catch { if (++macMiss >= 2) setMacLost(true); }
+  clearTimeout(timer);
+}
+function setMacLost(lost) {
+  if (lost && !macLost) {
+    macHide = false;
+    if (navigator.userActivation?.hasBeenActive) { try { navigator.vibrate?.([300, 150, 300]); } catch {} }
+  }
+  if (!lost && macLost && cfg.quiz.on) toast('Mac ricollegato ✓ le luci seguono di nuovo il gioco');
+  macLost = lost;
+  $('#macAlert').hidden = !lost || macHide;
+}
+(function loop() { setTimeout(async () => { await checkMac(); loop(); }, MAC_EVERY); })();
+$('#macKeys').onclick = () => { document.querySelector('.tabs button[data-tab=quiz]').click(); $('#gameBox').scrollIntoView({ block: 'start' }); };
+$('#macHide').onclick = () => { macHide = true; $('#macAlert').hidden = true; };
 function quizConnect() {
   const base = quizBase();
   if (base.startsWith('http:') && location.protocol === 'https:') { quiz.close(); drawQuizStatus('mixed'); return; }
@@ -1326,7 +1400,7 @@ function drawQuizStatus(extra) {
   $('#quizDot').className = 'qdot' + (st === 'ok' ? (cfg.quiz.on ? ' on' : ' ok') : st === 'off' ? '' : ' bad');
   const ph = quiz.state?.phase;
   const msg = extra === 'mixed' ? ['bad', 'Da questo indirizzo internet non si può parlare col Mac: apri le luci dal Mac (vedi sotto).']
-    : st === 'ok' ? ['ok', t ? `Collegato alla tombola · ${(TOMBOLA.find(([k]) => k === tombolaMoment(quiz.state))?.[1] || '—').toLowerCase()}` : `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
+    : st === 'ok' ? ['ok', t ? `Collegato alla tombola · ${(TOMBOLA.find(([k]) => k === tMoment(quiz.state))?.[1] || '—').toLowerCase()}` : `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
     : st === 'connecting' ? ['wait', 'Cerco il gioco… (tombola o Cervellone accesi sul Mac?)']
     : st === 'error' ? ['bad', 'Gioco non raggiungibile: tombola o Cervellone sono accesi sul Mac?']
     : ['', 'Non collegato: apri le luci dal Mac (vedi "Collegamento").'];
@@ -1342,7 +1416,7 @@ $('#quizToggle').onclick = () => {
   drawQuizStatus();
   if (cfg.quiz.on) {
     if (quiz.status !== 'ok') toast('Luci accese: partono appena il gioco è collegato');
-    quizMoment = isTombola() ? tombolaMoment(quiz.state) : momentOf(quiz.state?.phase);
+    quizMoment = isTombola() ? tMoment(quiz.state) : momentOf(quiz.state?.phase);
     if (quizMoment) quizCue(quizMoment);
   } else toast(`Luci ${gameName()} spente: comandi tu`);
 };
@@ -1450,6 +1524,40 @@ function applyPalette(a, b, name) {
   engine.apply(snap, Math.min(0.4, cfg.fade));
   toast(seq.on ? `Colori: ${name} (col pilota automatico valgono fino al prossimo cambio scena)` : `Colori: ${name}`);
 }
+const danceOn = () => seq.on && cfg.seqGroup === cfg.genre;
+async function toggleDance() {
+  if (danceOn()) { setSeq(false); return; }
+  cfg.seqGroup = cfg.genre; drawSeqGroup(); persist();
+  if (!beat.on) await toggleMic(true);
+  setSeq(true, beat.on);
+}
+
+// ---------- SERATA: pochi tasti molto grandi ----------
+let serataEdit = false;
+function drawSerata() {
+  const names = cfg.scenes.map((s) => s.name);
+  $('#serataEdit').textContent = serataEdit ? '✓ Fatto' : '✎ Cambia tasti';
+  const tiles = cfg.serata.map((name, k) => {
+    if (serataEdit) {
+      const pick = h('select', {}, ...(names.includes(name) ? [] : [h('option', { value: name, selected: true }, '— scegli —')]),
+        ...names.map((n) => h('option', { value: n, selected: n === name }, n)));
+      pick.addEventListener('change', () => { cfg.serata[k] = pick.value; persist(); });
+      return h('div', { class: 'skey edit' }, h('small', {}, `Tasto ${k + 1}`), pick);
+    }
+    const i = names.indexOf(name);
+    if (i < 0) return h('div', { class: 'skey empty' }, 'Scena tolta: ✎ Cambia tasti');
+    return h('button', { class: 'skey' + (i === activeScene ? ' on' : ''), 'data-i': i,
+      style: `--g:linear-gradient(135deg,${sceneColors(cfg.scenes[i].snap).join(',')})`,
+      onclick: () => { stopShow(); holdScene(); recall(i); } }, h('span', {}, name));
+  });
+  const on = danceOn();
+  $('#serataKeys').replaceChildren(...tiles, h('button', { class: 'skey auto' + (on ? ' on' : ''), onclick: toggleDance },
+    h('span', {}, on ? '■ Ferma automatico' : '🎤 Ballo automatico'),
+    h('small', {}, GENRES.find(([g]) => g === cfg.genre)[1]), h('small', { class: 'energy' })));
+  drawEnergy();
+}
+$('#serataEdit').onclick = () => { serataEdit = !serataEdit; drawSerata(); };
+
 function drawPista() {
   const list = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.group === cfg.genre);
   const autoOn = seq.on && cfg.seqGroup === cfg.genre;
@@ -1460,15 +1568,12 @@ function drawPista() {
     onclick: () => { stopShow(); holdScene(); recall(i); drawPista(); },
   }, h('span', {}, s.name))) : [h('div', { class: 'empty' }, 'Nessuna scena in questo genere.')]));
   $('#pistaAuto').replaceChildren(
-    h('button', { class: 'btn big auto-btn' + (autoOn ? ' on' : ''), onclick: async () => {
-      if (autoOn) { setSeq(false); drawPista(); return; }
-      cfg.seqGroup = cfg.genre; drawSeqGroup(); persist();
-      if (!beat.on) await toggleMic(true);
-      setSeq(true, beat.on);
-      drawPista();
-    } }, autoOn ? '■ Ferma automatico' : `▶ Automatico · ${GENRES.find(([g]) => g === cfg.genre)[1]}`),
+    h('button', { class: 'btn big auto-btn' + (autoOn ? ' on' : ''), onclick: toggleDance }, autoOn ? '■ Ferma automatico' : `▶ Automatico · ${GENRES.find(([g]) => g === cfg.genre)[1]}`),
     h('p', { class: 'hint' }, 'Ascolta la musica col microfono del tablet e cambia scena da sola, restando nel genere scelto. Tocca una scena per tenerla fissa.'),
+    h('div', { class: 'ctlrow' }, toggle('Segui l\'energia: scene calme nei momenti calmi, più mosse quando la musica spinge', () => cfg.energy, (v) => { cfg.energy = v; }),
+      h('b', { class: 'energy' })),
     h('div', { class: 'ctlrow' }, 'Cambia ogni', seg([[8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti'));
+  drawEnergy();
   $('#pistaPal').replaceChildren(...PALETTES.map(([name, a, b]) => h('button', {
     class: 'pal', style: `--a:${a};--b:${b}`, onclick: () => applyPalette(a, b, name),
   }, h('i', {}), h('span', {}, name))));
@@ -1566,7 +1671,10 @@ function step(now) {
   drawMicBeat();
   if (seq.on) {
     const step = Math.floor(engine.phase / cfg.seqBeats);
-    if (step !== seq.last) { seq.last = step; seqNext(); }
+    const since = engine.phase - (seq.at ?? -99);
+    // cambio normale, saltato se la scena è appena cambiata per l'energia
+    if (step !== seq.last) { seq.last = step; if (since > Math.min(4, cfg.seqBeats) - 0.5) seqNext(); }
+    else if (energyTurn && since >= 4 && engine.phase % 1 < 0.2) seqNext();
     $('#seqProg').style.width = ((engine.phase / cfg.seqBeats) % 1) * 100 + '%';
   } else $('#seqProg').style.width = '0';
 
@@ -1617,6 +1725,7 @@ drawQuizMap();
 drawQuizHow();
 drawGame();
 drawPista();
+drawSerata();
 $('#appVer').textContent = APP_VERSION;
 quizConnect();
 updatePill();

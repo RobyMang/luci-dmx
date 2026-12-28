@@ -492,3 +492,11 @@ body.locked #serataEdit { display: none; }
 .energy[data-level=calma] { color: #6fb6ff; }
 .energy[data-level=forte] { color: var(--accent2); }
 #macAlert { z-index: 29; }
+
+/* anteprima dei fari anche in Pista e Scene */
+#tab-pista .stage, #tab-scene .stage { height: 210px; }
+#tab-pista .stage canvas, #tab-scene .stage canvas { pointer-events: none; }
+#tab-pista .stage-tools, #tab-scene .stage-tools { display: none; }
+#creaCard { margin-bottom: 12px; }
+#creaBox button:disabled { opacity: .6; }
+body.locked #creaCard { display: none; }

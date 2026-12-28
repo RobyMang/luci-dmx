@@ -1,6 +1,6 @@
 // Scene pronte, divise in gruppi. Si adattano alla patch (quante teste e quanti PAR ci sono).
-import { hexToRgb, hsv } from './engine.js?v=2812-2000';
-import { typeOf, mirrorOf } from './fixtures.js?v=2812-2000';
+import { hexToRgb, hsv, MOVE_FX, COLOR_FX } from './engine.js?v=2812-2100';
+import { typeOf, mirrorOf } from './fixtures.js?v=2812-2100';
 
 export const PRESETS_REV = 11;
 export const GROUPS = [
@@ -284,4 +284,42 @@ export function buildPresets(patch) {
     s('Quiz · vincitore', 'quiz', cycle(C.ambra, C.magenta, C.ciano, C.verde), {
       move: { type: 'circle', size: 0.7, rate: 1 }, color: { type: 'rainbow', rate: 2 } }),
   ];
+}
+
+// ---------- scene create in automatico ----------
+// Per ogni genere: colori, movimenti ed effetti che ci stanno bene. Mai strobo, flash o fulmini.
+const PAL = {
+  'Blu e bianco': [C.blu, C.bianco], 'Magenta e ciano': [C.magenta, C.ciano], 'Verde e blu': [C.verde, C.blu], 'Viola e ambra': [C.viola, C.ambra],
+  'Rosso e blu': [C.rosso, C.blu], 'Rosa e azzurro': [C.rosa, C.azzurro], 'Lime e viola': [C.lime, C.viola], 'Magenta, ciano e giallo': [C.magenta, C.ciano, C.giallo],
+  'Rosso e giallo': [C.rosso, C.giallo], 'Arancio e magenta': [C.arancio, C.magenta], 'Verde e giallo': [C.verde, C.giallo], 'Acqua e arancio': [C.acqua, C.arancio],
+  'Rosso, bianco e verde': [C.rosso, C.bianco, C.verde], 'Ambra e rosa': [C.ambra, C.rosa], 'Caldo e ambra': [C.caldo, C.ambra],
+  'Rosa e viola': [C.rosa, C.viola], 'Blu e viola': [C.blu, C.viola], 'Rosso e caldo': [C.rosso, C.caldo], 'Azzurro e bianco': [C.azzurro, C.bianco],
+};
+const FORTI = ['Blu e bianco', 'Magenta e ciano', 'Verde e blu', 'Viola e ambra', 'Rosso e blu', 'Rosa e azzurro', 'Lime e viola', 'Magenta, ciano e giallo'];
+const CALDI = ['Rosso e giallo', 'Arancio e magenta', 'Verde e giallo', 'Acqua e arancio', 'Ambra e rosa', 'Lime e viola'];
+const DOLCI = ['Caldo e ambra', 'Rosa e viola', 'Blu e viola', 'Rosso e caldo', 'Azzurro e bianco', 'Ambra e rosa'];
+const STYLES = {
+  disco: { pal: FORTI, move: ['circle', 'eight', 'fan', 'random', 'ballyhoo', 'ola', 'cancan', 'sweep', 'cross', 'spiral'], size: [0.5, 0.9], mr: [0.5, 1, 1],
+    color: ['rainbow', 'chase', 'alternate', 'wave', 'pingpong', 'sides', 'heartbeat', 'random'], cr: [1, 1, 2] },
+  caraibico: { pal: CALDI, move: ['circle', 'eight', 'pan', 'ola', 'fan', 'spiral'], size: [0.35, 0.65], mr: [0.5, 1], color: ['wave', 'alternate', 'pingpong', 'sides', 'none'], cr: [0.5, 1] },
+  gruppo: { pal: [...FORTI, ...CALDI, 'Rosso, bianco e verde'], move: ['pan', 'tilt', 'ola', 'cancan', 'sweep', 'cross'], size: [0.4, 0.7], mr: [0.5, 1], color: ['alternate', 'sides', 'wave', 'chase', 'pingpong'], cr: [1] },
+  lenti: { pal: DOLCI, move: ['circle', 'eight', 'pan', 'none'], size: [0.12, 0.3], mr: [0.25], color: ['breathe', 'wave', 'none'], cr: [0.25, 0.5] },
+  liscio: { pal: [...DOLCI, 'Verde e giallo'], move: ['circle', 'eight', 'pan', 'fan'], size: [0.2, 0.4], mr: [0.25, 0.5], color: ['wave', 'breathe', 'none'], cr: [0.5] },
+  giochi: { pal: [...FORTI, ...CALDI], move: ['fan', 'cross', 'ola', 'sweep', 'spiral', 'cancan'], size: [0.5, 0.9], mr: [0.5, 1], color: ['chase', 'pingpong', 'sides', 'wave', 'rainbow'], cr: [1, 2] },
+};
+export function randomScene(patch, group, prev) {
+  const st = STYLES[group] || STYLES.disco;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const other = (a, old) => pick(a.length > 1 ? a.filter((x) => x !== old) : a); // sempre diversa da quella di prima
+  const pal = other(st.pal, prev?.gen?.pal), move = other(st.move, prev?.snap.move.type), color = other(st.color, prev?.snap.color.type);
+  const cs = PAL[pal];
+  // colori alternati tra i fari, oppure un colore alle teste e uno ai PAR
+  const colorOf = Math.random() < 0.5 ? cycle(...cs) : ({ head, k }) => (head ? cs[0] : cs[1 + (k % (cs.length - 1))]);
+  const size = Math.round((st.size[0] + Math.random() * (st.size[1] - st.size[0])) * 20) / 20;
+  const open = pick([0.2, 0.2, 0.3, -0.2]); // teste aperte a ventaglio o incrociate
+  const mn = MOVE_FX.find(([v]) => v === move)[1], cn = COLOR_FX.find(([v]) => v === color)[1];
+  const s = scene(patch, `${['rainbow', 'random'].includes(color) ? cn : pal} · ${mn}`, group, colorOf,
+    { pos: (side) => [0.5 + side * open, 0.62], move: { type: move, size, rate: pick(st.mr) }, color: { type: color, rate: pick(st.cr) } });
+  delete s.preset; // è una scena tua: gli aggiornamenti dell'app non la toccano
+  return { ...s, gen: { pal }, info: `${pal} · movimento: ${mn} · effetto: ${cn}` };
 }

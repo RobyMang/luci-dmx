@@ -8,7 +8,7 @@
   <title>Luci DMX</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=2812-2000">
+  <link rel="stylesheet" href="styles.css?v=2812-2100">
 </head>
 <body>
   <header class="top">
@@ -53,7 +53,7 @@
   <main>
     <!-- LIVE -->
     <section id="tab-live" class="tab on">
-      <div class="stage"><canvas id="stage"></canvas><div class="stage-tools"><button class="stage-btn" id="layoutReset" hidden>↺ Iniziale</button><button class="stage-btn" id="layoutBtn">✥ Sposta fari</button></div></div>
+      <div class="stage-host"><div class="stage"><canvas id="stage"></canvas><div class="stage-tools"><button class="stage-btn" id="layoutReset" hidden>↺ Iniziale</button><button class="stage-btn" id="layoutBtn">✥ Sposta fari</button></div></div></div>
       <div class="card fav-card">
         <h3>Scene preferite <small>scegli quali con ★ in Scene → Modifica</small></h3>
         <div class="row layer" id="layerBox"></div>
@@ -122,6 +122,7 @@
 
     <!-- PISTA: effetti per ballare -->
     <section id="tab-pista" class="tab">
+      <div class="stage-host"></div>
       <div class="card">
         <h3>Genere <small>scegli cosa si balla</small></h3>
         <div id="pistaGenre"></div>
@@ -156,6 +157,11 @@
 
     <!-- SCENE -->
     <section id="tab-scene" class="tab">
+      <div class="stage-host"></div>
+      <div class="card" id="creaCard">
+        <h3>Crea in automatico <small>l'app inventa una scena nuova, tu la salvi se ti piace</small></h3>
+        <div id="creaBox"></div>
+      </div>
       <div class="card">
         <h3>Scene <small>tocca per richiamare</small></h3>
         <div class="scenes" id="scenes"></div>
@@ -271,6 +277,6 @@
   <div class="toast" id="toast"></div>
   <div class="countdown" id="countdown" hidden></div>
   <div class="screen-dim" id="screenDim"></div>
-  <script type="module" src="js/app.js?v=2812-2000"></script>
+  <script type="module" src="js/app.js?v=2812-2100"></script>
 </body>
 </html>

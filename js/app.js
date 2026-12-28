@@ -1,15 +1,15 @@
-import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-2000';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-2000';
-import { everyTick } from './clock.js?v=2812-2000';
-import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-2000';
-import { Stage, defaultLayout } from './viz.js?v=2812-2000';
-import { BeatDetector } from './beat.js?v=2812-2000';
-import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-2000';
-import { SHOWS, ShowPlayer } from './shows.js?v=2812-2000';
-import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-2000';
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-2100';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-2100';
+import { everyTick } from './clock.js?v=2812-2100';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-2100';
+import { Stage, defaultLayout } from './viz.js?v=2812-2100';
+import { BeatDetector } from './beat.js?v=2812-2100';
+import { buildPresets, randomScene, PRESETS_REV, GROUPS } from './presets.js?v=2812-2100';
+import { SHOWS, ShowPlayer } from './shows.js?v=2812-2100';
+import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-2100';
 
 // versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
-export const APP_VERSION = 'v28.12 · 20:00';
+export const APP_VERSION = 'v28.12 · 21:00';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -218,11 +218,18 @@ function forSel(fn) {
   persist();
 }
 
+// il disegno dei fari è uno solo: si sposta nella pagina aperta (Live, Pista, Scene)
+function moveStage(tab) {
+  const host = document.querySelector(`#tab-${tab} .stage-host`);
+  if (tab !== 'live' && stage.editing) setLayoutEdit(false);
+  if (host) host.append($('.stage'));
+}
 // ---------- tabs ----------
 document.querySelectorAll('.tabs button').forEach((b) =>
   b.addEventListener('click', () => {
     document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
+    moveStage(b.dataset.tab);
     if (b.dataset.tab === 'test') drawTest();
     if (b.dataset.tab === 'scene') drawScenes();
     if (b.dataset.tab !== 'test') stopProva();
@@ -801,6 +808,56 @@ $('#saveScene').onclick = () => {
   drawScenes();
   toast(`Scena "${name}" salvata`);
 };
+// ---------- crea scene in automatico: una proposta alla volta, si vede subito sui fari, si salva se piace ----------
+const crea = { list: [], at: -1, group: null };
+function creaShow(k) {
+  crea.at = k;
+  stopShow();
+  holdScene();
+  if (seq.on) setSeq(false);
+  engine.blackout = false;
+  $('#blackout').classList.remove('on');
+  engine.apply(crea.list[k].snap, cfg.fade);
+  activeScene = -1;
+  syncLive();
+  markScene();
+  persist();
+  drawCrea();
+}
+function creaNew() {
+  crea.list = crea.list.slice(-19);
+  crea.list.push(randomScene(cfg.patch, crea.group, crea.list.at(-1)));
+  creaShow(crea.list.length - 1);
+}
+function creaSave() {
+  const s = crea.list[crea.at];
+  const names = cfg.scenes.map((x) => x.name);
+  let name = s.name;
+  for (let n = 2; names.includes(name); n++) name = `${s.name} ${n}`;
+  name = prompt('Nome della scena', name)?.trim();
+  if (!name) return;
+  if (names.includes(name)) return toast('C\'è già una scena con questo nome: scegline un altro');
+  cfg.scenes.push({ name, group: s.group, snap: structuredClone(s.snap) });
+  s.saved = name;
+  activeScene = lastScene = cfg.scenes.length - 1;
+  persist();
+  drawScenes();
+  drawCrea();
+  toast(`"${name}" salvata in ${GENRES.find(([g]) => g === s.group)[1]}`);
+}
+function drawCrea() {
+  crea.group ??= cfg.genre;
+  const s = crea.list[crea.at];
+  $('#creaBox').replaceChildren(...[
+    seg(GENRES, crea.group, (v) => { crea.group = v; drawCrea(); }),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn big primary', onclick: creaNew }, s ? '✨ Creane un\'altra' : '✨ Crea una scena'),
+      s && h('button', { class: 'btn big' + (s.saved ? '' : ' on'), disabled: !!s.saved, onclick: creaSave }, s.saved ? '✓ Salvata' : '💾 Salva'),
+      crea.at > 0 && h('button', { class: 'btn big', onclick: () => creaShow(crea.at - 1) }, '◀ Quella prima'),
+      s && crea.at < crea.list.length - 1 && h('button', { class: 'btn big', onclick: () => creaShow(crea.at + 1) }, 'Quella dopo ▶')),
+    h('p', { class: 'hint' }, s ? (s.saved || s.info) : 'Scegli il genere: l\'app inventa colori, movimento ed effetto e te li fa vedere subito. Se ti piace la salvi e la ritrovi in Pista, anche nell\'Automatico.'),
+  ].filter(Boolean));
+}
 $('#updateScene').onclick = () => updateScene(lastScene);
 $('#editScenes').onclick = () => {
   editScenes = !editScenes;
@@ -1726,6 +1783,7 @@ drawQuizHow();
 drawGame();
 drawPista();
 drawSerata();
+drawCrea();
 $('#appVer').textContent = APP_VERSION;
 quizConnect();
 updatePill();

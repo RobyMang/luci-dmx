@@ -1,15 +1,15 @@
-import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js';
-import { everyTick } from './clock.js';
-import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js';
-import { Stage, defaultLayout } from './viz.js';
-import { BeatDetector } from './beat.js';
-import { buildPresets, PRESETS_REV, GROUPS } from './presets.js';
-import { SHOWS, ShowPlayer } from './shows.js';
-import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js';
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-1710';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-1710';
+import { everyTick } from './clock.js?v=2812-1710';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-1710';
+import { Stage, defaultLayout } from './viz.js?v=2812-1710';
+import { BeatDetector } from './beat.js?v=2812-1710';
+import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-1710';
+import { SHOWS, ShowPlayer } from './shows.js?v=2812-1710';
+import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-1710';
 
 // versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
-export const APP_VERSION = 'v28.12 · 17:00';
+export const APP_VERSION = 'v28.12 · 17:10';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';

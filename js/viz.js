@@ -1,8 +1,8 @@
 // Simulatore grafico: vista frontale della sala.
 // Ogni faro sta dove l'hai messo tu (patch.x / patch.y, da 0 a 1):
 // nella metà alta è "appeso" (luce verso il basso), nella metà bassa è "a terra" (luce verso l'alto).
-import { strobeOff } from './engine.js';
-import { typeOf } from './fixtures.js';
+import { strobeOff } from './engine.js?v=2812-1710';
+import { typeOf } from './fixtures.js?v=2812-1710';
 
 const MX = 28, MT = 26, MB = 40; // margini (px)
 

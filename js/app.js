@@ -1,15 +1,15 @@
-import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-1710';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-1710';
-import { everyTick } from './clock.js?v=2812-1710';
-import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-1710';
-import { Stage, defaultLayout } from './viz.js?v=2812-1710';
-import { BeatDetector } from './beat.js?v=2812-1710';
-import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-1710';
-import { SHOWS, ShowPlayer } from './shows.js?v=2812-1710';
-import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-1710';
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-1900';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-1900';
+import { everyTick } from './clock.js?v=2812-1900';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-1900';
+import { Stage, defaultLayout } from './viz.js?v=2812-1900';
+import { BeatDetector } from './beat.js?v=2812-1900';
+import { buildPresets, PRESETS_REV, GROUPS } from './presets.js?v=2812-1900';
+import { SHOWS, ShowPlayer } from './shows.js?v=2812-1900';
+import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-1900';
 
 // versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
-export const APP_VERSION = 'v28.12 · 17:10';
+export const APP_VERSION = 'v28.12 · 19:00';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -57,6 +57,7 @@ const cfg = {
   speed: saved.speed ?? 1, // velocità degli effetti rispetto al tempo: 0.5 | 1 | 2
   safe: { on: false, pan: 0.35, tilt: 0.3, ...(saved.safe || {}) }, // zona sicura delle teste
   lrFlip: !!saved.lrFlip, // tombola in piedi: destra e sinistra invertite
+  side: 'all', // pagina Pista: quali fari accesi (all | left | right | swap). Non si salva: all'avvio sempre tutti
   bright: saved.bright ?? 1,
   favInit: !!saved.favInit,
   layoutRev: 3,
@@ -500,6 +501,15 @@ const groupFaders = GROUP_NAMES.map(([t, l]) => fader({ label: l, value: Math.ro
 $('#groupDim').replaceChildren(...groupFaders);
 $('#levels').replaceChildren(fDim, fStrobe, fMaster);
 // i cursori per tipo valgono sopra tutto: scene, spettacoli, flash
+// LATO: solo i fari di sinistra, solo di destra, oppure un lato alla volta ogni battuta (i lampi dei tasti restano su tutti)
+function sideOut(out) {
+  if (cfg.side === 'all') return out;
+  const left = cfg.side === 'left' || (cfg.side === 'swap' && Math.floor(engine.phase / 4) % 2 === 0);
+  return out.map((o, i) => {
+    const x = engine.xs ? engine.xs[i] : i / out.length;
+    return (x <= 0.5) === left ? o : { ...o, dim: 0 };
+  });
+}
 function groupOut(out) {
   return out.map((o, i) => { const k = cfg.groupDim[typeOf(cfg.patch[i])] ?? 1; return k === 1 ? o : { ...o, dim: o.dim * k }; });
 }
@@ -1085,6 +1095,45 @@ document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('cli
   if (b.dataset.tab !== 'setup' && calib !== null) { calib = null; drawCalib(); }
 }));
 
+// ---------- copie automatiche: una al giorno (la configurazione com'era all'apertura), le ultime 10 ----------
+const BK = 'luci-dmx-copie';
+const bkLoad = () => { try { return JSON.parse(localStorage.getItem(BK)) || []; } catch { return []; } };
+function bkSave(list) {
+  // se lo spazio del tablet è poco, tiene meno copie invece di fallire
+  for (let l = list.slice(-10); l.length; l = l.slice(1)) {
+    try { localStorage.setItem(BK, JSON.stringify(l)); return true; } catch {}
+  }
+  return false;
+}
+function bkAdd(force) {
+  const d = new Date();
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const list = bkLoad();
+  if (!force && list.some((b) => b.day === day)) return;
+  const data = force ? { ...cfg, bpm: engine.bpm } : saved;
+  if (!data || !data.patch) return;
+  list.push({ day, at: Date.now(), data });
+  bkSave(list);
+}
+bkAdd(false);
+let bkAsk = -1;
+function drawBackups() {
+  const list = bkLoad();
+  const when = (b) => new Date(b.at).toLocaleString('it-IT', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  $('#autoBackups').replaceChildren(
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => { bkAdd(true); drawBackups(); toast('Copia salvata adesso'); } }, '＋ Salva una copia adesso')),
+    ...(list.length ? list.slice().reverse().map((b, k) => {
+      const idx = list.length - 1 - k;
+      return h('div', { class: 'bkrow' }, h('span', {}, when(b), h('small', {}, ` · ${b.data.scenes?.length || 0} scene`)),
+        h('button', { class: 'btn sm' + (bkAsk === idx ? ' warn' : ''), onclick: () => {
+          if (bkAsk !== idx) { bkAsk = idx; drawBackups(); return; }
+          store.save(b.data);
+          location.reload();
+        } }, bkAsk === idx ? 'Sicuro? Tocca ancora' : 'Ripristina'));
+    }) : [h('p', { class: 'hint' }, 'Ancora nessuna copia.')]));
+}
+drawBackups();
+
 // ---------- backup ----------
 $('#exportBtn').onclick = () => {
   const blob = new Blob([JSON.stringify({ ...cfg, bpm: engine.bpm }, null, 2)], { type: 'application/json' });
@@ -1375,6 +1424,19 @@ function drawGame() {
 // ---------- PISTA: effetti per ballare, a portata di dito ----------
 const GENRES = [['disco', 'Discoteca'], ['caraibico', 'Latino'], ['gruppo', 'Balli di gruppo'], ['lenti', 'Lenti'], ['liscio', 'Liscio'], ['giochi', 'Giochi di luce']];
 const SPEEDS = [[0.5, 'Metà'], [1, 'Normale'], [2, 'Doppia']];
+const SIDES = [['all', 'Tutti'], ['left', 'Solo sinistra'], ['right', 'Solo destra'], ['swap', 'Alterna ogni battuta']];
+// coppie di colori: teste col primo, PAR col secondo (un colore guida + un accento)
+const PALETTES = [
+  ['Blu e bianco', '#2257ff', '#ffffff'], ['Magenta e ambra', '#ff1fa8', '#ffa21f'], ['Rosso e oro', '#ff1a1a', '#ffc23a'],
+  ['Ciano e viola', '#18e0ff', '#8a2bff'], ['Verde e bianco', '#19e36b', '#ffffff'], ['Arancio e magenta', '#ff7a14', '#ff1fa8'],
+  ['Viola e rosa', '#8a2bff', '#ff6fb5'], ['Caldo', '#ffb46b', '#ff8a2a'],
+];
+function applyPalette(a, b, name) {
+  const snap = engine.snapshot();
+  snap.fx = snap.fx.map((f, j) => { const [r, g, bl] = hexToRgb(isHead(j) ? a : b); return { ...f, r, g, b: bl }; });
+  engine.apply(snap, Math.min(0.4, cfg.fade));
+  toast(seq.on ? `Colori: ${name} (col pilota automatico valgono fino al prossimo cambio scena)` : `Colori: ${name}`);
+}
 function drawPista() {
   const list = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.group === cfg.genre);
   const autoOn = seq.on && cfg.seqGroup === cfg.genre;
@@ -1394,6 +1456,13 @@ function drawPista() {
     } }, autoOn ? '■ Ferma automatico' : `▶ Automatico · ${GENRES.find(([g]) => g === cfg.genre)[1]}`),
     h('p', { class: 'hint' }, 'Ascolta la musica col microfono del tablet e cambia scena da sola, restando nel genere scelto. Tocca una scena per tenerla fissa.'),
     h('div', { class: 'ctlrow' }, 'Cambia ogni', seg([[8, '8'], [16, '16'], [32, '32'], [64, '64']], cfg.seqBeats, (v) => { cfg.seqBeats = v; persist(); }), 'battiti'));
+  $('#pistaPal').replaceChildren(...PALETTES.map(([name, a, b]) => h('button', {
+    class: 'pal', style: `--a:${a};--b:${b}`, onclick: () => applyPalette(a, b, name),
+  }, h('i', {}), h('span', {}, name))));
+  $('#pistaSide').replaceChildren(seg(SIDES, cfg.side, (v) => { cfg.side = v; }));
+  $('#pistaPos').replaceChildren(...(cfg.positions.length
+    ? cfg.positions.map((pos) => h('button', { class: 'btn', onclick: () => { goPos(pos); toast(`Teste su "${pos.name}"`); } }, '◎ ' + pos.name))
+    : [h('span', { class: 'hint' }, 'Nessuna posizione salvata: si salvano nella pagina Live.')]));
   $('#pistaSpeed').replaceChildren(h('div', { class: 'ctlrow' }, 'Velocità effetti',
     seg(SPEEDS, cfg.speed, (v) => { cfg.speed = engine.speed = v; persist(); })));
   $('#pistaSafe').replaceChildren(...[
@@ -1496,7 +1565,7 @@ function step(now) {
   if (label && cd.textContent !== String(label)) cd.textContent = label;
   cd.classList.toggle('txt', typeof label === 'string' && label.length > 3);
 
-  const out = provaOut(groupOut(bumpOut(quizOut(calibOut(engine.tick(dt)), now / 1000))), dt);
+  const out = provaOut(groupOut(bumpOut(sideOut(quizOut(calibOut(engine.tick(dt)), now / 1000)))), dt);
   renderUniverse(universe, cfg.patch, cfg.profiles, out, overrides, now / 1000);
   // trasmetti solo fino all'ultimo canale usato (+ quelli toccati in Test canali)
   universe.size = Math.max(...cfg.patch.map((p, i) => p.address + chCount(i) - 1), ...overrides.keys());

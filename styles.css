@@ -466,3 +466,10 @@ body.locked #posEdit { display: none; }
 :root[data-theme=consolle] .bpm .tap.hit { background: var(--accent); color: #03140f; }
 
 .brand .ver { margin-left: 6px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); font-size: 10px; letter-spacing: .04em; }
+
+.palettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
+.pal { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 8px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); font-weight: 600; font-size: 14px; text-align: left; }
+.pal i { flex: none; width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(135deg, var(--a) 50%, var(--b) 50%); box-shadow: 0 0 0 2px rgba(255,255,255,.15); }
+.pal:active { transform: scale(.97); }
+.bkrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.bkrow small { color: var(--muted); }

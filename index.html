@@ -8,7 +8,7 @@
   <title>Luci DMX</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=2812-1710">
+  <link rel="stylesheet" href="styles.css?v=2812-1900">
 </head>
 <body>
   <header class="top">
@@ -122,6 +122,16 @@
           <div id="pistaAuto"></div>
         </div>
         <div class="card">
+          <h3>Colori al volo <small>cambia i colori della scena accesa, l'effetto resta</small></h3>
+          <div class="palettes" id="pistaPal"></div>
+        </div>
+        <div class="card">
+          <h3>Lato <small>quali fari accesi</small></h3>
+          <div id="pistaSide"></div>
+          <h3 style="margin-top:16px">Posizioni <small>le teste vanno lì con un tocco</small></h3>
+          <div class="row" id="pistaPos"></div>
+        </div>
+        <div class="card">
           <h3>Velocità e sicurezza</h3>
           <div id="pistaSpeed"></div>
           <div id="pistaSafe"></div>
@@ -229,6 +239,10 @@
           <button class="btn warn" id="resetAll">Ripristina predefiniti</button>
         </div>
       </div>
+      <div class="card">
+        <h3>Copie automatiche <small>una al giorno, le ultime 10: se qualcosa si sballa torni indietro</small></h3>
+        <div id="autoBackups"></div>
+      </div>
     </section>
   </main>
 
@@ -242,6 +256,6 @@
   <div class="toast" id="toast"></div>
   <div class="countdown" id="countdown" hidden></div>
   <div class="screen-dim" id="screenDim"></div>
-  <script type="module" src="js/app.js?v=2812-1710"></script>
+  <script type="module" src="js/app.js?v=2812-1900"></script>
 </body>
 </html>

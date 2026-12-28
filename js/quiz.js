@@ -20,6 +20,8 @@ export const TOMBOLA = [
   ['t-attesa', 'Vendita cartelle', 'Tombola · cartelle'],
   ['t-estrazione', 'Estrazione in corso', 'Tombola · estrazione'],
   ['t-numero', 'Numero uscito / si gioca', 'Tombola · si gioca'],
+  ['t-pari', 'In piedi · pari → destra', 'Tombola · pari → destra'],
+  ['t-dispari', 'In piedi · dispari ← sinistra', 'Tombola · dispari ← sinistra'],
   ['t-pausa', 'Pausa / scritta', 'Tombola · pausa'],
   ['t-ambo', 'Ambo!', 'Tombola · ambo'],
   ['t-terno', 'Terno!', 'Tombola · terno'],
@@ -27,7 +29,12 @@ export const TOMBOLA = [
   ['t-cinquina', 'Cinquina!', 'Tombola · cinquina'],
   ['t-tombola', 'TOMBOLA!', 'Tombola · TOMBOLA!'],
   ['t-tombolino', 'Tombolino!', 'Tombola · tombolino'],
+  ['t-verifica', 'Verifica cartella (a mano)', 'Tombola · verifica cartella'],
+  ['t-premiazione', 'Premiazione (a mano)', 'Tombola · premiazione'],
 ];
+// tasti a mano della pagina Tombola, nell'ordine della serata
+export const TOMBOLA_KEYS = ['t-attesa', 't-estrazione', 't-numero', 't-dispari', 't-pari', 't-pausa', 't-verifica',
+  't-ambo', 't-terno', 't-quaterna', 't-cinquina', 't-tombola', 't-tombolino', 't-premiazione'];
 const PREMI = ['ambo', 'terno', 'quaterna', 'cinquina', 'tombola', 'tombolino'];
 export function tombolaMoment(st) {
   if (st.phase === 'final') {
@@ -36,6 +43,8 @@ export function tombolaMoment(st) {
       : st.premio ? Math.max(0, PREMI.indexOf(st.premio.toLowerCase()) - 1) : PREMI.length - 1;
     return 't-' + PREMI[k];
   }
+  // tombola in piedi: col numero uscito le teste indicano da che parte spostarsi
+  if (st.phase === 'reveal' && st.walk && st.ultimo) return st.ultimo % 2 ? 't-dispari' : 't-pari';
   return { lobby: 't-attesa', drum: 't-estrazione', reveal: 't-numero', paused: 't-pausa' }[st.phase] || null;
 }
 

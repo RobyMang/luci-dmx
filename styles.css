@@ -298,11 +298,16 @@ body.locked #saveScene, body.locked #updateScene, body.locked #editScenes, body.
 body.locked #outPill { pointer-events: none; }
 
 /* ---------- temi ---------- */
-:root[data-theme=natale] {
-  --bg: #060b08; --panel: #0f1712; --panel2: #16211a; --line: #233528;
-  --accent: #ff3b4e; --accent2: #2bd96a; --muted: #8fa596;
+:root[data-theme=consolle] {
+  --bg: #050506; --panel: #0d0e11; --panel2: #15171b; --line: #23262d;
+  --text: #f1f2f4; --muted: #868b95; --accent: #19d8b4; --accent2: #ff9a1f; --ok: #19d8b4;
 }
-:root[data-theme=natale] .logo { background: conic-gradient(#ff3b4e, #ffd23b, #2bd96a, #ff3b4e); box-shadow: 0 0 14px rgba(255, 59, 78, .7); }
+:root[data-theme=consolle] .top { background: rgba(5, 5, 6, .92); }
+:root[data-theme=consolle] .card h3 { color: #c3c7cf; }
+:root[data-theme=consolle] .logo { background: conic-gradient(#19d8b4, #ff9a1f, #19d8b4); box-shadow: 0 0 14px rgba(25, 216, 180, .6); }
+:root[data-theme=consolle] .seg button.on { color: #03140f; }
+:root[data-theme=consolle] .btn.on { color: #03140f; }
+:root[data-theme=consolle] .scene.on { box-shadow: 0 0 0 1px var(--accent), 0 0 20px rgba(25, 216, 180, .28); }
 :root[data-theme=notte] {
   --bg: #050000; --panel: #120404; --panel2: #1c0707; --line: #3a1010;
   --text: #ff8a7a; --muted: #a0453c; --accent: #c8281e; --accent2: #ff3a2a; --ok: #d0402a;
@@ -420,3 +425,42 @@ body.locked #cableSim { display: none; }
 body.locked #posEdit { display: none; }
 #prova button:disabled { opacity: .35; }
 #tombolaFx { margin-bottom: 12px; }
+
+/* ---------- pista ---------- */
+.pscenes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; }
+.pscene { position: relative; isolation: isolate; overflow: hidden; min-height: 92px; border-radius: 14px; border: 1px solid var(--line);
+  background: var(--panel2); font-weight: 700; font-size: 16px; text-align: left; padding: 12px; display: flex; align-items: flex-end; }
+.pscene::before { content: ""; position: absolute; inset: 0; background: var(--g); opacity: .32; z-index: -1; }
+.pscene.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent), 0 0 24px color-mix(in srgb, var(--accent) 40%, transparent); }
+.pscene.on::before { opacity: .6; }
+.pscene:active { transform: scale(.97); }
+.pista-grid .card { margin-bottom: 0; }
+.dropBtn { width: 100%; min-height: 110px; border-radius: 16px; border: 2px solid var(--accent2); background: color-mix(in srgb, var(--accent2) 14%, var(--panel2));
+  font-size: 30px; font-weight: 900; letter-spacing: .12em; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  touch-action: none; user-select: none; -webkit-user-select: none; }
+.dropBtn small { font-size: 12px; letter-spacing: 0; font-weight: 600; color: var(--muted); }
+.dropBtn.on { background: #fff; color: #000; box-shadow: 0 0 50px rgba(255, 255, 255, .7); }
+.auto-btn { width: 100%; }
+
+/* ---------- giochi: tasti del tombolone e del Cervellone ---------- */
+.now-scene { margin: 14px 0 6px; padding: 12px 14px; border-radius: 12px; background: var(--panel2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
+.now-scene small { color: var(--muted); font-size: 12px; }
+.now-scene b { font-size: 18px; }
+.keys-title { margin: 16px 0 8px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.keys-title small { text-transform: none; letter-spacing: 0; font-weight: 400; margin-left: 6px; }
+.gamekeys { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.gkey { min-height: 64px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); font-weight: 700; font-size: 15px; padding: 8px; }
+.gkey:active { transform: scale(.97); }
+.gkey.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel2)); }
+.gkey.k-t-pari { border-color: #1f8a4c; background: color-mix(in srgb, #1f8a4c 25%, var(--panel2)); }
+.gkey.k-t-dispari { border-color: #1f5fc4; background: color-mix(in srgb, #1f5fc4 25%, var(--panel2)); }
+.gkey.k-t-ambo, .gkey.k-t-terno, .gkey.k-t-quaterna, .gkey.k-t-cinquina, .gkey.k-t-tombolino { border-color: color-mix(in srgb, var(--accent2) 60%, var(--line)); }
+.gkey.k-t-tombola { border-color: var(--accent2); background: color-mix(in srgb, var(--accent2) 22%, var(--panel2)); font-size: 17px; }
+
+/* ---------- tema Consolle: niente viola nei tasti fissi ---------- */
+:root[data-theme=consolle] .bumps button, :root[data-theme=consolle] .lock { background: var(--panel2); color: var(--text); }
+:root[data-theme=consolle] .bumps [data-bump=strobe].on { background: var(--accent); color: #03140f; box-shadow: 0 0 40px color-mix(in srgb, var(--accent) 60%, transparent); }
+:root[data-theme=consolle] .tap:not(.on) { background: var(--panel2); color: var(--text); }
+:root[data-theme=consolle] .chip.on, :root[data-theme=consolle] .vf.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+:root[data-theme=consolle] .xy { --grid: color-mix(in srgb, var(--accent) 10%, transparent); }
+:root[data-theme=consolle] .bpm .tap.hit { background: var(--accent); color: #03140f; }

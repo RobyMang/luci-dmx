@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#07070d">
+  <meta name="theme-color" content="#050506">
   <meta name="mobile-web-app-capable" content="yes">
   <title>Luci DMX</title>
   <link rel="manifest" href="manifest.json">
@@ -36,8 +36,9 @@
 
   <nav class="tabs">
     <button data-tab="live" class="on">Live</button>
+    <button data-tab="pista">💃 Pista</button>
     <button data-tab="scene">Scene</button>
-    <button data-tab="quiz">🎲 Tombola / Quiz <i class="qdot" id="quizDot"></i></button>
+    <button data-tab="quiz">🎲 Giochi <i class="qdot" id="quizDot"></i></button>
     <button data-tab="test">Test canali</button>
     <button data-tab="setup">Impostazioni</button>
   </nav>
@@ -104,6 +105,30 @@
       </div>
     </section>
 
+    <!-- PISTA: effetti per ballare -->
+    <section id="tab-pista" class="tab">
+      <div class="card">
+        <h3>Genere <small>scegli cosa si balla</small></h3>
+        <div id="pistaGenre"></div>
+        <div class="pscenes" id="pistaScenes"></div>
+      </div>
+      <div class="grid pista-grid">
+        <div class="card">
+          <h3>Botta <small>parte sul prossimo battito</small></h3>
+          <button class="dropBtn">DROP<small>1 battito di buio, poi strobo</small></button>
+        </div>
+        <div class="card">
+          <h3>Automatico <small>le luci cambiano da sole mentre fai il DJ</small></h3>
+          <div id="pistaAuto"></div>
+        </div>
+        <div class="card">
+          <h3>Velocità e sicurezza</h3>
+          <div id="pistaSpeed"></div>
+          <div id="pistaSafe"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- SCENE -->
     <section id="tab-scene" class="tab">
       <div class="card">
@@ -120,12 +145,13 @@
 
     <!-- QUIZ: luci sincronizzate con Il Cervellone -->
     <section id="tab-quiz" class="tab">
-      <div class="card">
-        <h3>Luci in automatico <small>seguono da sole la tombola o Il Cervellone</small></h3>
+      <div class="card game-card">
+        <h3>Luci del gioco <small>seguono da sole la tombola o Il Cervellone acceso sul Mac</small></h3>
         <div class="quiz-status" id="quizStatus"></div>
         <div class="row">
           <button class="btn big" id="quizToggle"></button>
         </div>
+        <div id="gameBox"></div>
       </div>
       <div class="card">
         <h3>Momenti della tombola <small>scegli la scena per ogni momento · ▶ per provarla</small></h3>

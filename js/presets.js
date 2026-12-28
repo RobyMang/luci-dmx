@@ -2,16 +2,15 @@
 import { hexToRgb, hsv } from './engine.js';
 import { typeOf, mirrorOf } from './fixtures.js';
 
-export const PRESETS_REV = 10;
+export const PRESETS_REV = 11;
 export const GROUPS = [
   ['tombola', 'Tombola'],
-  ['hollywood', 'Hollywood (set stampa)'],
-  ['natale', 'Natale'],
   ['colori', 'Colori'],
   ['misti', 'Colori misti'],
   ['giochi', 'Giochi automatici'],
   ['disco', 'Discoteca'],
-  ['caraibico', 'Caraibico'],
+  ['caraibico', 'Latino / caraibico'],
+  ['gruppo', 'Balli di gruppo'],
   ['lenti', 'Balli lenti'],
   ['liscio', 'Liscio'],
   ['momenti', 'Momenti della festa'],
@@ -97,61 +96,13 @@ export function buildPresets(patch) {
     s('Tombola · tombolino', 'tombola', cycle(C.rosa, C.ciano, C.ambra), {
       move: { type: 'random', size: 0.5, rate: 1 }, color: { type: 'rainbow', rate: 1 } }),
     s('Tombola · premiazione', 'tombola', byType(C.bianco, oro), { pos: () => [0.5, 0.5] }),
+    // tombola in piedi: le teste indicano da che parte spostarsi (se è al contrario: "Inverti destra/sinistra")
+    s('Tombola · pari → destra', 'tombola', ({ head }) => (head ? C.verde : [C.verde, 0.8]), {
+      pos: (side) => [0.8 + side * 0.08, 0.6] }),
+    s('Tombola · dispari ← sinistra', 'tombola', ({ head }) => (head ? C.azzurro : [C.azzurro, 0.8]), {
+      pos: (side) => [0.2 + side * 0.08, 0.6] }),
 
-    // --- Hollywood: pensate per il set con la stampa (barre oro, PAR rossi, teste a fascio) ---
-    s('Red carpet', 'hollywood', byType(C.caldo, C.rosso), {
-      bars: oro, pos: (side) => [0.5 + side * 0.35, 0.7] }),
-    s('Notte degli Oscar', 'hollywood', byType(oro, C.rosso), {
-      bars: oro, move: { type: 'fan', size: 0.5, rate: 0.25 }, color: { type: 'breathe', rate: 0.5 } }),
-    s('Prima del film', 'hollywood', byType(C.bianco, C.rosso), {
-      bars: C.ambra, move: { type: 'random', size: 0.5, rate: 0.5 } }),
-    s('Hollywood Christmas', 'hollywood', ({ head, k }) => (head ? [C.rosso, abete][k % 2] : C.rosso), {
-      bars: oro, move: { type: 'circle', size: 0.4, rate: 0.5 }, color: { type: 'alternate', rate: 1 } }),
-    s('Paparazzi', 'hollywood', byType(C.bianco, C.rosso), {
-      bars: C.bianco, move: { type: 'random', size: 0.7, rate: 1 }, color: { type: 'flash', rate: 2 } }),
-    s('Insegna luminosa', 'hollywood', ({ head }) => (head ? [oro, 0] : [C.rosso, 0.6]), {
-      bars: oro }),
-    s('Lento da film', 'hollywood', byType([C.magenta, 0.6], [C.rosso, 0.7]), {
-      bars: [C.ambra, 0.7], move: { type: 'circle', size: 0.25, rate: 0.12 } }),
-
-    // cena con le luci della sala accese: PAR pieni e colori saturi sulla struttura (sennò non si vedono),
-    // teste spente (niente fasci negli occhi a tavola)
-    s('Discorso', 'hollywood', ({ head, k, n }) => (head ? [C.caldo, k === 0 || k === n - 1 ? 0.8 : 0] : C.ambra), {
-      bars: oro, pos: (side) => [0.5 - side * 0.25, 0.62] }),
-    s('Cena · antipasti', 'hollywood', ({ head, k }) => (head ? [oro, 0] : k % 2 ? C.rosso : oro), {
-      bars: oro }),
-    s('Cena · primi', 'hollywood', ({ head, k }) => (head ? [oro, 0] : k % 2 ? oro : C.rosso), {
-      bars: C.rosso }),
-    // giochi in sala: PAR e barre chiari e fissi per vedere chi gioca, le teste colorate si muovono piano
-    s('Giochi', 'hollywood', ({ head, k }) => (head ? [[C.rosso, C.ambra, C.magenta, abete][k % 4], 0.8] : C.caldo), {
-      bars: oro, move: { type: 'circle', size: 0.35, rate: 0.5 } }),
-    s('Onda dorata', 'hollywood', ({ head }) => (head ? [oro, 0.8] : oro), { bars: oro, color: { type: 'wave', rate: 1 } }),
-    s('Onda di Natale', 'natale', cycle(C.rosso, abete), { bars: C.rosso, color: { type: 'wave', rate: 1 } }),
     s('Onda arcobaleno', 'disco', one(C.bianco), { color: { type: 'rainbow', rate: 2 }, move: { type: 'circle', size: 0.3, rate: 1 } }),
-    s('Dolce', 'hollywood', ({ head, k }) => (head ? [oro, 0] : k % 2 ? C.viola : C.rosa), {
-      bars: C.rosa }),
-
-    // --- Natale ---
-    s('Natale classico', 'natale', cycle(C.rosso, abete, C.caldo)),
-    s('Albero', 'natale', byType(abete, oro), { color: { type: 'breathe', rate: 0.5 } }),
-    s('Lucine', 'natale', cycle(C.rosso, abete, oro, C.azzurro), {
-      color: { type: 'chase', rate: 2 } }),
-    s('Neve', 'natale', ({ head }) => (head ? C.bianco : C.azzurro), {
-      move: { type: 'random', size: 0.3, rate: 0.25 }, color: { type: 'breathe', rate: 0.5 } }),
-    s('Bastoncino di zucchero', 'natale', alt(C.rosso, C.bianco), {
-      move: { type: 'pan', size: 0.4, rate: 0.5 }, color: { type: 'alternate', rate: 1 } }),
-    s('Stella cometa', 'natale', ({ head }) => (head ? oro : C.blu), {
-      move: { type: 'circle', size: 0.5, rate: 0.25 } }),
-    s('Camino', 'natale', ({ k }) => [[C.rosso, C.arancio, C.ambra][k % 3], 0.75], {
-      color: { type: 'breathe', rate: 1 } }),
-    s('Babbo Natale', 'natale', byType(C.rosso, C.bianco), {
-      move: { type: 'eight', size: 0.4, rate: 0.5 } }),
-    s('Festa di Natale', 'natale', cycle(C.rosso, abete, oro), {
-      move: { type: 'circle', size: 0.5, rate: 1 }, color: { type: 'alternate', rate: 1 } }),
-    s('Mezzanotte', 'natale', one(oro), {
-      move: { type: 'fan', size: 0.8, rate: 1 }, color: { type: 'flash', rate: 1 } }),
-    s('Notte santa', 'natale', ({ head }) => [head ? C.caldo : C.blu, 0.5], {
-      color: { type: 'breathe', rate: 0.25 } }),
 
     // --- tutti dello stesso colore ---
     s('Rosso', 'colori', one(C.rosso)),
@@ -220,6 +171,24 @@ export function buildPresets(patch) {
     s('Anni 80', 'disco', cycle(C.magenta, C.ciano, C.giallo), {
       move: { type: 'circle', size: 0.4, rate: 0.5 }, color: { type: 'chase', rate: 1 } }),
 
+    // --- discoteca, effetti nuovi: due colori per scena (un colore guida + un accento), movimenti da club ---
+    s('Ballyhoo', 'disco', byType(C.bianco, C.blu), {
+      move: { type: 'ballyhoo', size: 0.7, rate: 1 }, color: { type: 'pingpong', rate: 1 } }),
+    s('Ola blu e bianco', 'disco', byType(C.bianco, C.blu), {
+      move: { type: 'ola', size: 0.6, rate: 1 }, color: { type: 'wave', rate: 1 } }),
+    s('Laser finto', 'disco', byType(C.ciano, C.blu), {
+      move: { type: 'cross', size: 0.9, rate: 2 }, color: { type: 'sides', rate: 1 } }),
+    s('Fulmini', 'disco', byType(C.azzurro, C.blu), {
+      move: { type: 'random', size: 0.5, rate: 0.5 }, color: { type: 'lightning', rate: 1 } }),
+    s('Spazzata viola', 'disco', byType(C.bianco, C.viola), {
+      move: { type: 'sweep', size: 0.8, rate: 1 }, color: { type: 'chase', rate: 2 } }),
+    s('Battito rosso', 'disco', byType(C.rosso, C.magenta), {
+      move: { type: 'cancan', size: 0.5, rate: 1 }, color: { type: 'heartbeat', rate: 1 } }),
+    s('Spirale', 'disco', alt(C.magenta, C.ciano), {
+      move: { type: 'spiral', size: 0.7, rate: 1 }, color: { type: 'rainbow', rate: 0.5 } }),
+    s('Mani in alto', 'disco', byType(C.bianco, C.ambra), {
+      move: { type: 'ola', size: 0.9, rate: 2 }, color: { type: 'flash', rate: 1 } }),
+
     // --- caraibico: colori caldi e tropicali, movimento morbido a ritmo ---
     s('Salsa', 'caraibico', cycle(C.rosso, C.arancio, C.giallo), {
       move: { type: 'circle', size: 0.4, rate: 0.5 }, color: { type: 'alternate', rate: 1 } }),
@@ -238,6 +207,26 @@ export function buildPresets(patch) {
     s('Tramonto caraibico', 'caraibico', cycle(C.arancio, C.magenta, C.ambra), {
       color: { type: 'breathe', rate: 0.25 } }),
 
+    s('Reggaeton colpi', 'caraibico', byType(C.magenta, C.viola), {
+      move: { type: 'cancan', size: 0.4, rate: 1 }, color: { type: 'heartbeat', rate: 1 } }),
+    s('Onda tropicale', 'caraibico', cycle(C.arancio, C.magenta, C.ambra), {
+      move: { type: 'ola', size: 0.4, rate: 0.5 }, color: { type: 'wave', rate: 1 } }),
+    s('Salsa ballyhoo', 'caraibico', byType(C.ambra, C.rosso), {
+      move: { type: 'ballyhoo', size: 0.45, rate: 0.5 }, color: { type: 'pingpong', rate: 1 } }),
+
+    // --- balli di gruppo: pista ben illuminata (si vedono i passi), colori allegri, cambi di lato ---
+    s('Pista illuminata', 'gruppo', ({ head }) => (head ? C.caldo : C.ambra), { pos: (side) => [0.5 + side * 0.2, 0.5] }),
+    s('Cambio di lato', 'gruppo', byType(C.caldo, C.magenta), {
+      move: { type: 'sweep', size: 0.5, rate: 0.5 }, color: { type: 'sides', rate: 1 } }),
+    s('Onda arcobaleno di gruppo', 'gruppo', ({ head }) => (head ? C.caldo : C.bianco), {
+      move: { type: 'circle', size: 0.25, rate: 0.5 }, color: { type: 'rainbow', rate: 1 } }),
+    s('Ping-pong allegro', 'gruppo', cycle(C.giallo, C.magenta, C.ciano, C.arancio), {
+      move: { type: 'pan', size: 0.3, rate: 0.5 }, color: { type: 'pingpong', rate: 1 } }),
+    s('Ola di gruppo', 'gruppo', byType(C.caldo, C.ambra), {
+      move: { type: 'ola', size: 0.4, rate: 0.5 }, color: { type: 'wave', rate: 0.5 } }),
+    s('Festa di paese', 'gruppo', cycle(C.rosso, C.giallo, C.verde, C.azzurro), {
+      move: { type: 'ballyhoo', size: 0.35, rate: 0.5 }, color: { type: 'alternate', rate: 1 } }),
+
     // --- balli lenti: luci basse e calde, quasi ferme ---
     s('Lento romantico', 'lenti', () => [C.rosa, 0.7], {
       move: { type: 'eight', size: 0.15, rate: 0.125 }, color: { type: 'breathe', rate: 0.25 } }),
@@ -251,6 +240,7 @@ export function buildPresets(patch) {
       color: { type: 'breathe', rate: 0.25 } }),
     s('Primo ballo', 'lenti', ({ head }) => [head ? C.caldo : C.rosa, 0.8], {
       pos: (side) => [0.5 - side * 0.25, 0.62] }),
+    s('Occhio di bue', 'lenti', ({ head }) => [head ? C.caldo : C.rosa, head ? 0.85 : 0.35], { pos: () => [0.5, 0.5] }),
     s('Stelle', 'lenti', () => [C.bianco, 0.5], {
       move: { type: 'random', size: 0.2, rate: 0.125 }, color: { type: 'breathe', rate: 0.5 } }),
 

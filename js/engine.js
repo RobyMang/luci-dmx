@@ -9,6 +9,12 @@ export const MOVE_FX = [
   ['pan', 'Destra / sinistra'],
   ['fan', 'Ventaglio'],
   ['random', 'Casuale'],
+  ['ballyhoo', 'Ballyhoo'],
+  ['ola', 'Ola'],
+  ['cancan', 'Can-can'],
+  ['sweep', 'Spazzata'],
+  ['cross', 'Incrocio'],
+  ['spiral', 'Spirale'],
 ];
 
 export const COLOR_FX = [
@@ -20,6 +26,10 @@ export const COLOR_FX = [
   ['breathe', 'Respiro'],
   ['flash', 'Flash a tempo'],
   ['random', 'Colori casuali'],
+  ['pingpong', 'Ping-pong'],
+  ['sides', 'Lati alterni'],
+  ['heartbeat', 'Battito'],
+  ['lightning', 'Fulmini'],
 ];
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
@@ -63,6 +73,9 @@ export class Engine {
     this.blackout = false;
     this.bpm = 120;
     this.phase = 0; // battiti trascorsi
+    this.fxPhase = 0; // battiti per gli effetti: corrono a "speed" volte il tempo (metà / normale / doppia)
+    this.speed = 1;
+    this.safe = { on: false, pan: 0.35, tilt: 0.3 }; // zona sicura: le teste restano intorno al centro pista
     this.move = { type: 'none', size: 0.4, rate: 1, spread: true };
     this.color = { type: 'none', rate: 1, spread: true };
     this.trans = null;
@@ -101,6 +114,7 @@ export class Engine {
 
   tick(dt) {
     this.phase += (dt * this.bpm) / 60;
+    this.fxPhase += (dt * this.bpm * this.speed) / 60;
     let mix = null;
     if (this.trans) {
       const tr = this.trans;
@@ -142,7 +156,7 @@ export class Engine {
       const mn = this.mn;
       const j = this.mi[i]; // posizione tra le sole teste mobili
       const off = m.spread ? j / mn : 0;
-      const p = (this.phase * m.rate) / 4 + off; // 1 giro per battuta (4 battiti) a velocità ×1
+      const p = (this.fxPhase * m.rate) / 4 + off; // 1 giro per battuta (4 battiti) a velocità ×1
       const th = TAU * p;
       const A = m.size * 0.5;
       switch (m.type) {
@@ -152,7 +166,7 @@ export class Engine {
         case 'pan': pan += A * 0.5 * Math.sin(th); break;
         case 'fan': {
           const side = mn > 1 ? j / (mn - 1) - 0.5 : 0;
-          pan += A * side * (0.5 + 0.5 * Math.sin(TAU * ((this.phase * m.rate) / 4)));
+          pan += A * side * (0.5 + 0.5 * Math.sin(TAU * ((this.fxPhase * m.rate) / 4)));
           break;
         }
         case 'random': {
@@ -161,12 +175,58 @@ export class Engine {
           tilt += A * (Math.sin(th * 0.83 + s * 3) * 0.6 + Math.sin(th * 1.71 + s) * 0.4);
           break;
         }
+        // "8" grandi, una testa sì e una no in verso opposto (il classico movimento da discoteca)
+        case 'ballyhoo': {
+          const d = j % 2 ? -1 : 1;
+          const t0 = TAU * ((this.fxPhase * m.rate) / 4) + j * 0.9;
+          pan += A * 0.6 * Math.sin(t0 * d);
+          tilt += A * 0.55 * Math.sin(2 * t0 + j * 0.7);
+          break;
+        }
+        // ola: un colpo verso l'alto che passa da una testa all'altra
+        case 'ola': {
+          const t0 = (this.fxPhase * m.rate) / 2 - j / Math.max(1, mn);
+          tilt += A * (2 * (0.5 + 0.5 * Math.cos(TAU * t0)) ** 3 - 1);
+          break;
+        }
+        // can-can: teste alternate in direzione opposta, a tempo
+        case 'cancan': {
+          const d = j % 2 ? -1 : 1;
+          tilt += A * d * Math.sin(TAU * ((this.fxPhase * m.rate) / 2));
+          pan += A * 0.15 * Math.sin(TAU * ((this.fxPhase * m.rate) / 4));
+          break;
+        }
+        // spazzata: tutte insieme da un lato all'altro della pista
+        case 'sweep': {
+          const t0 = TAU * ((this.fxPhase * m.rate) / 4);
+          pan += A * 0.7 * Math.sin(t0);
+          tilt += A * 0.12 * Math.sin(2 * t0);
+          break;
+        }
+        // incrocio: le teste vicine si incrociano a specchio
+        case 'cross': {
+          const d = j % 2 ? -1 : 1;
+          pan += A * 0.6 * d * Math.sin(TAU * ((this.fxPhase * m.rate) / 4));
+          tilt += A * 0.2 * Math.cos(TAU * ((this.fxPhase * m.rate) / 2));
+          break;
+        }
+        // spirale: cerchio che si allarga e si stringe
+        case 'spiral': {
+          const k = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(th / 4));
+          pan += A * 0.5 * k * Math.cos(th);
+          tilt += A * k * Math.sin(th);
+          break;
+        }
+      }
+      if (this.safe.on) {
+        pan = Math.max(0.5 - this.safe.pan, Math.min(0.5 + this.safe.pan, pan));
+        tilt = Math.max(0.5 - this.safe.tilt, Math.min(0.5 + this.safe.tilt, tilt));
       }
     }
 
     const c = this.color;
     if (c.type !== 'none') {
-      const beat = this.phase * c.rate;
+      const beat = this.fxPhase * c.rate;
       const x = this.xs ? this.xs[i] : i / n;
       const off = c.spread ? x : 0;
       switch (c.type) {
@@ -178,6 +238,31 @@ export class Engine {
         case 'breathe': dimMul = 0.5 - 0.5 * Math.cos(TAU * (beat / 2 + (c.spread ? off : 0))); break;
         case 'flash': dimMul = Math.exp(-(beat % 1) * 5); break;
         case 'random': [r, g, b] = hsv(rand(Math.floor(beat) * 13 + (c.spread ? i : 0))); break;
+        // la luce va e torna lungo la fila di fari
+        case 'pingpong': {
+          const L = Math.max(1, n - 1), k = Math.floor(beat * 2) % (2 * L);
+          const at = k <= L ? k : 2 * L - k;
+          dimMul = at === (this.rank ? this.rank[i] : i) ? 1 : 0.06;
+          break;
+        }
+        // metà sinistra e metà destra si accendono a turno ogni 2 battiti
+        case 'sides': {
+          const left = x < 0.5;
+          dimMul = (Math.floor(beat / 2) % 2 === 0) === left ? 1 : 0.08;
+          break;
+        }
+        // battito del cuore: due colpi per battito
+        case 'heartbeat': {
+          const t = beat % 1;
+          dimMul = 0.12 + 0.88 * Math.min(1, Math.exp(-t * 12) + (t > 0.22 ? 0.7 * Math.exp(-(t - 0.22) * 12) : 0));
+          break;
+        }
+        // fulmini: luce bassa del colore della scena, ogni tanto un lampo bianco su un faro a caso
+        case 'lightning': {
+          const q = Math.floor(beat * 4);
+          if (rand(q * 3.7 + i * 11.3) > 0.82 && (beat * 4) % 1 < 0.35) { r = g = b = 1; dimMul = 1; } else dimMul = 0.22;
+          break;
+        }
       }
     }
 

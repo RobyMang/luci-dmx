@@ -1,15 +1,15 @@
-import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=2812-2100';
-import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=2812-2100';
-import { everyTick } from './clock.js?v=2812-2100';
-import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=2812-2100';
-import { Stage, defaultLayout } from './viz.js?v=2812-2100';
-import { BeatDetector } from './beat.js?v=2812-2100';
-import { buildPresets, randomScene, PRESETS_REV, GROUPS } from './presets.js?v=2812-2100';
-import { SHOWS, ShowPlayer } from './shows.js?v=2812-2100';
-import { MOMENTS, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=2812-2100';
+import { Universe, WebSerialOutput, WebUsbFtdiOutput } from './dmx.js?v=3112-1025';
+import { ROLES, HEAD_14CH, PROFILE_REV, PAR_REV, DEFAULT_PATCH, DEFAULT_PROFILES, TYPES, typeOf, movesOf, mirrorOf, placeOf } from './fixtures.js?v=3112-1025';
+import { everyTick } from './clock.js?v=3112-1025';
+import { Engine, renderUniverse, MOVE_FX, COLOR_FX, hexToRgb, rgbToHex } from './engine.js?v=3112-1025';
+import { Stage, defaultLayout } from './viz.js?v=3112-1025';
+import { BeatDetector } from './beat.js?v=3112-1025';
+import { buildPresets, randomScene, PRESETS_REV, GROUPS } from './presets.js?v=3112-1025';
+import { SHOWS, ShowPlayer } from './shows.js?v=3112-1025';
+import { MOMENTS, TOMBOLA_ON, TOMBOLA, TOMBOLA_KEYS, momentOf, tombolaMoment, QuizLink } from './quiz.js?v=3112-1025';
 
 // versione dell'app: si vede in alto accanto a "LUCI DMX" (cambiala a ogni aggiornamento)
-export const APP_VERSION = 'v28.12 · 21:00';
+export const APP_VERSION = 'v31.12 · 10:25';
 
 // ---------- memoria locale ----------
 const KEY = 'luci-dmx-v1';
@@ -52,7 +52,7 @@ const cfg = {
   seqRandom: saved.seqRandom ?? true,
   theme: saved.theme || 'consolle',
   themeRev: saved.themeRev || 0,
-  game: saved.game || 'tombola', // pagina Tombola / Quiz: tombola | cervellone | ballo
+  game: saved.game || 'cervellone', // pagina Tombola / Quiz: tombola | cervellone | ballo
   genre: saved.genre || 'disco', // pagina Pista: genere scelto
   speed: saved.speed ?? 1, // velocità degli effetti rispetto al tempo: 0.5 | 1 | 2
   safe: { on: false, pan: 0.35, tilt: 0.3, ...(saved.safe || {}) }, // zona sicura delle teste
@@ -62,8 +62,8 @@ const cfg = {
   favInit: !!saved.favInit,
   layoutRev: 3,
   favRev: saved.favRev || 0,
-  serata: saved.serata || ['Luce di servizio', 'Tombola · cartelle', 'Tombola · si gioca', 'Tombola · pausa',
-    'Tombola · premiazione', 'Disco party', 'Lento romantico', 'Fine serata'], // pagina Serata: scene dei tasti grandi
+  serata: saved.serata || ['Luce di servizio', 'Quiz · attesa', 'Quiz · domanda', 'Quiz · classifica',
+    'Quiz · vincitore', 'Disco party', 'Lento romantico', 'Fine serata'], // pagina Serata: scene dei tasti grandi
   energy: saved.energy ?? true, // AUTO: scene più calme o più forti secondo la musica
   groupDim: { head: 1, par: 1, ...(saved.groupDim || {}) }, // cursori per tipo di faro
   positions: saved.positions || null, // posizioni salvate delle teste: { name, link, p:[[pan,tilt]…] }
@@ -105,7 +105,7 @@ if (!cfg.favInit) {
 
 if (cfg.favRev < 1) cfg.favRev = 1;
 // scene della tombola tra le preferite (una volta sola; dalla 4 anche dove erano state saltate)
-if (cfg.favRev < 2 || (cfg.favRev < 4 && !cfg.scenes.some((s) => s.group === 'tombola' && s.fav))) {
+if (TOMBOLA_ON && (cfg.favRev < 2 || (cfg.favRev < 4 && !cfg.scenes.some((s) => s.group === 'tombola' && s.fav)))) {
   for (const s of cfg.scenes) if (s.group === 'tombola') s.fav = true;
 }
 // scene nuove da ballo tra le preferite (una volta sola)
@@ -113,7 +113,18 @@ if (cfg.favRev < 3) {
   const NEW = ['Ballyhoo', 'Fulmini', 'Pista illuminata', 'Cambio di lato', 'Occhio di bue'];
   for (const s of cfg.scenes) if (NEW.includes(s.name)) s.fav = true;
 }
-cfg.favRev = Math.max(cfg.favRev, 4);
+// prossimo evento: Il Cervellone. Una volta sola: scene quiz tra le preferite e in Serata, luci che seguono il gioco
+if (cfg.favRev < 5) {
+  for (const s of cfg.scenes) if (s.group === 'quiz') s.fav = true;
+  const TO = { 'Tombola · cartelle': 'Quiz · attesa', 'Tombola · si gioca': 'Quiz · domanda', 'Tombola · pausa': 'Quiz · classifica', 'Tombola · premiazione': 'Quiz · vincitore' };
+  cfg.serata = cfg.serata.map((n) => TO[n] || (n.startsWith('Tombola · ') ? 'Quiz · manche' : n));
+  cfg.game = 'cervellone';
+  cfg.quiz.on = true;
+}
+cfg.favRev = Math.max(cfg.favRev, 5);
+// scene nascoste ovunque (ma non cancellate) finché la tombola è spenta
+const shown = (s) => TOMBOLA_ON || s.group !== 'tombola';
+const sceneNames = () => cfg.scenes.filter(shown).map((s) => s.name);
 
 defaultLayout(cfg.patch); // posizione dei fari nel disegno (spostabile col dito)
 const N = cfg.patch.length;
@@ -627,7 +638,7 @@ function drawPositions() {
     name.addEventListener('change', () => { pos.name = name.value.trim() || pos.name; persist(); });
     const link = h('select', { 'aria-label': 'Usala con la scena' },
       h('option', { value: '', selected: !pos.link }, 'non legata a scene'),
-      ...cfg.scenes.map((s) => h('option', { value: s.name, selected: s.name === pos.link }, 'sempre con: ' + s.name)));
+      ...cfg.scenes.filter((s) => shown(s) || s.name === pos.link).map((s) => h('option', { value: s.name, selected: s.name === pos.link }, 'sempre con: ' + s.name)));
     link.addEventListener('change', () => { pos.link = link.value; persist(); });
     return h('div', { class: 'pos-row' }, name, link,
       h('button', { class: 'btn sm', onclick: () => { goPos(pos); } }, 'Vai'),
@@ -738,7 +749,8 @@ function drawLayer() {
       : 'per mescolare due scene: colori da una, movimento da un\'altra'));
 }
 function drawFavs() {
-  const favs = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.fav);
+  const favs = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => s.fav && shown(s))
+    .sort(([a], [b]) => (b.group === 'quiz') - (a.group === 'quiz')); // prima quelle del Cervellone
   $('#favs').replaceChildren(...(favs.length ? favs.map(([s, i]) => h('button', {
     class: 'fav' + (i === activeScene ? ' on' : ''), 'data-i': i,
     style: `--g:linear-gradient(135deg,${sceneColors(s.snap).join(',')})`,
@@ -794,7 +806,7 @@ function drawScenes() {
   };
   const known = GROUPS.map(([g]) => g);
   list.replaceChildren(...GROUPS.flatMap(([g, label]) => {
-    const items = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => (known.includes(s.group) ? s.group : 'mie') === g);
+    const items = cfg.scenes.map((s, i) => [s, i]).filter(([s]) => shown(s) && (known.includes(s.group) ? s.group : 'mie') === g);
     if (!items.length) return [];
     return [h('div', { class: 'scene-group' }, label, h('small', {}, String(items.length))), ...items.map(([s, i]) => btn(s, i))];
   }));
@@ -877,7 +889,7 @@ const drawSeqGroup = () => $('#seqGroup').replaceChildren(h('div', { class: 'ctl
 drawSeqGroup();
 // AUTO sceglie da solo: niente strobo e flash (chi li vuole li tocca, o usa ▶ Avvia)
 const flashes = (s) => ['flash', 'lightning'].includes(s.snap.color?.type) || s.snap.fx.some((f) => f.strobe > 0.01);
-const seqList = () => cfg.scenes.map((s, i) => [s, i])
+const seqList = () => cfg.scenes.map((s, i) => [s, i]).filter(([s]) => shown(s))
   .filter(([s]) => cfg.seqGroup === 'all' || (cfg.seqGroup === 'fav' ? s.fav : s.group === cfg.seqGroup))
   .filter(([s]) => !autoSeq || !flashes(s)).map(([, i]) => i);
 // quanto è "forte" una scena: ampiezza e velocità del movimento + effetto dei colori
@@ -1318,7 +1330,7 @@ function walkTrack(st) {
   walkN = n;
 }
 const tMoment = (st) => tombolaMoment(walkDone && st.phase === 'reveal' ? { ...st, walk: false } : st);
-const isTombola = () => quiz.state?.gioco === 'tombola';
+const isTombola = () => TOMBOLA_ON && quiz.state?.gioco === 'tombola';
 const gameName = () => (isTombola() ? 'tombola' : 'quiz');
 const quizScene = (key) => {
   const def = [...MOMENTS, ...TOMBOLA].find((m) => m[0] === key)?.[2];
@@ -1358,7 +1370,10 @@ function recallMirrored(i) {
   markScene();
   persist();
 }
+let otherGame = false; // sul Mac c'è la tombola, ma qui è spenta
 quiz.onState = (st) => {
+  otherGame = !TOMBOLA_ON && st.gioco === 'tombola';
+  if (otherGame) { quiz.state = null; quizMoment = null; drawQuizStatus(); return; }
   const tombola = st.gioco === 'tombola';
   // la pagina passa da sola al gioco acceso sul Mac (se non sei in "Ballo")
   const g = tombola ? 'tombola' : 'cervellone';
@@ -1457,9 +1472,10 @@ function drawQuizStatus(extra) {
   $('#quizDot').className = 'qdot' + (st === 'ok' ? (cfg.quiz.on ? ' on' : ' ok') : st === 'off' ? '' : ' bad');
   const ph = quiz.state?.phase;
   const msg = extra === 'mixed' ? ['bad', 'Da questo indirizzo internet non si può parlare col Mac: apri le luci dal Mac (vedi sotto).']
+    : st === 'ok' && otherGame ? ['bad', 'Sul Mac è accesa la tombola: chiudila e avvia Il Cervellone.']
     : st === 'ok' ? ['ok', t ? `Collegato alla tombola · ${(TOMBOLA.find(([k]) => k === tMoment(quiz.state))?.[1] || '—').toLowerCase()}` : `Collegato al Cervellone · ${PHASE_NAMES[ph] || ph || '—'}`]
-    : st === 'connecting' ? ['wait', 'Cerco il gioco… (tombola o Cervellone accesi sul Mac?)']
-    : st === 'error' ? ['bad', 'Gioco non raggiungibile: tombola o Cervellone sono accesi sul Mac?']
+    : st === 'connecting' ? ['wait', 'Cerco Il Cervellone… (è acceso sul Mac?)']
+    : st === 'error' ? ['bad', 'Il Cervellone non risponde: è acceso sul Mac?']
     : ['', 'Non collegato: apri le luci dal Mac (vedi "Collegamento").'];
   $('#quizStatus').className = 'quiz-status ' + msg[0];
   $('#quizStatus').textContent = msg[1];
@@ -1491,7 +1507,7 @@ $('#quizFx').replaceChildren(h('div', { class: 'ctlrow quiz-fx' },
 $('#tombolaFx').replaceChildren(h('div', { class: 'ctlrow quiz-fx' },
   toggle('Lampo dorato a ogni numero estratto', () => cfg.quiz.numFlash, (v) => (cfg.quiz.numFlash = v))));
 function drawQuizMap() {
-  const names = cfg.scenes.map((s) => s.name);
+  const names = sceneNames();
   const rows = (list) => list.map(([key, label]) => {
     const cur = quizScene(key);
     const sel = h('select', {}, h('option', { value: '' }, '— nessuna (non cambiare) —'),
@@ -1502,7 +1518,8 @@ function drawQuizMap() {
       h('button', { class: 'btn sm', title: 'Prova', onclick: () => quizCue(key, true) }, '▶'));
   });
   $('#quizMap').replaceChildren(...rows(MOMENTS));
-  $('#tombolaMap').replaceChildren(...rows(TOMBOLA));
+  $('#tombolaCard').hidden = !TOMBOLA_ON;
+  if (TOMBOLA_ON) $('#tombolaMap').replaceChildren(...rows(TOMBOLA));
 }
 function drawQuizHow() {
   const here = location.pathname.startsWith('/luci');
@@ -1511,7 +1528,7 @@ function drawQuizHow() {
   $('#quizHow').replaceChildren(
     h('div', { class: 'how' },
       h('div', {}, h('b', {}, '🖥 Cavo DMX sul Mac'),
-        h('ol', {}, h('li', {}, 'Avvia sul Mac "Avvia Tombola" oppure Il Cervellone (uno solo dei due).'),
+        h('ol', {}, h('li', {}, 'Sul Mac fai doppio clic su "Avvia Cervellone" (la tombola deve essere chiusa).'),
           h('li', {}, 'Collega il cavo DMX al Mac.'),
           h('li', {}, 'In Chrome sul Mac apri una nuova finestra su ', h('code', {}, 'localhost:3000/luci/')),
           h('li', {}, 'Impostazioni → Uscita DMX → "USB · Computer" e scegli il cavo.'),
@@ -1526,7 +1543,7 @@ function drawQuizHow() {
 }
 
 // ---------- GIOCO: tombola / Cervellone / ballo, con i tasti a mano ----------
-const GAMES = [['tombola', '🎲 Tombola'], ['cervellone', '🧠 Il Cervellone'], ['ballo', '💃 Ballo']];
+const GAMES = [...(TOMBOLA_ON ? [['tombola', '🎲 Tombola']] : []), ['cervellone', '🧠 Il Cervellone'], ['ballo', '💃 Ballo']];
 const KEY_LABEL = {
   't-attesa': 'Cartelle / attesa', 't-estrazione': 'Estrazione', 't-numero': 'Numero uscito', 't-dispari': '← Dispari',
   't-pari': 'Pari →', 't-pausa': 'Pausa', 't-verifica': 'Verifica cartella', 't-ambo': 'Ambo', 't-terno': 'Terno',
@@ -1597,7 +1614,7 @@ function drawSerata() {
   const tiles = cfg.serata.map((name, k) => {
     if (serataEdit) {
       const pick = h('select', {}, ...(names.includes(name) ? [] : [h('option', { value: name, selected: true }, '— scegli —')]),
-        ...names.map((n) => h('option', { value: n, selected: n === name }, n)));
+        ...names.filter((n, j) => shown(cfg.scenes[j])).map((n) => h('option', { value: n, selected: n === name }, n)));
       pick.addEventListener('change', () => { cfg.serata[k] = pick.value; persist(); });
       return h('div', { class: 'skey edit' }, h('small', {}, `Tasto ${k + 1}`), pick);
     }

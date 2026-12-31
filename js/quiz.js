@@ -16,6 +16,8 @@ export const momentOf = (phase) => MOMENTS.find((m) => m[3].includes(phase))?.[0
 
 // La tombola (tombola_server.py) usa lo stesso collegamento e manda gioco:'tombola', phase, estratti, vinto, premio.
 // chiave, nome, scena predefinita
+// Tombolata del 30/12/2026 finita: tombola spenta. Con true torna tutto (scene, tasti, momenti): niente è stato cancellato.
+export const TOMBOLA_ON = false;
 export const TOMBOLA = [
   ['t-attesa', 'Vendita cartelle', 'Tombola · cartelle'],
   ['t-estrazione', 'Estrazione in corso', 'Tombola · estrazione'],

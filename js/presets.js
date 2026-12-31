@@ -1,6 +1,6 @@
 // Scene pronte, divise in gruppi. Si adattano alla patch (quante teste e quanti PAR ci sono).
-import { hexToRgb, hsv, MOVE_FX, COLOR_FX } from './engine.js?v=2812-2100';
-import { typeOf, mirrorOf } from './fixtures.js?v=2812-2100';
+import { hexToRgb, hsv, MOVE_FX, COLOR_FX } from './engine.js?v=3112-1025';
+import { typeOf, mirrorOf } from './fixtures.js?v=3112-1025';
 
 export const PRESETS_REV = 11;
 export const GROUPS = [

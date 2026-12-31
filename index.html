@@ -8,7 +8,7 @@
   <title>Luci DMX</title>
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg">
-  <link rel="stylesheet" href="styles.css?v=2812-2100">
+  <link rel="stylesheet" href="styles.css?v=3112-1025">
 </head>
 <body>
   <header class="top">
@@ -45,7 +45,7 @@
     <button data-tab="serata">⭐ Serata</button>
     <button data-tab="pista">💃 Pista</button>
     <button data-tab="scene">Scene</button>
-    <button data-tab="quiz">🎲 Giochi <i class="qdot" id="quizDot"></i></button>
+    <button data-tab="quiz">🧠 Cervellone <i class="qdot" id="quizDot"></i></button>
     <button data-tab="test">Test canali</button>
     <button data-tab="setup">Impostazioni</button>
   </nav>
@@ -177,21 +177,21 @@
     <!-- QUIZ: luci sincronizzate con Il Cervellone -->
     <section id="tab-quiz" class="tab">
       <div class="card game-card">
-        <h3>Luci del gioco <small>seguono da sole la tombola o Il Cervellone acceso sul Mac</small></h3>
+        <h3>Luci del Cervellone <small>seguono da sole il quiz acceso sul Mac</small></h3>
         <div class="quiz-status" id="quizStatus"></div>
         <div class="row">
           <button class="btn big" id="quizToggle"></button>
         </div>
         <div id="gameBox"></div>
       </div>
-      <div class="card">
+      <div class="card" id="tombolaCard" hidden>
         <h3>Momenti della tombola <small>scegli la scena per ogni momento · ▶ per provarla</small></h3>
         <div id="tombolaFx"></div>
         <div class="quiz-map" id="tombolaMap"></div>
         <p class="hint">Le stesse scene sono tra le preferite in Live: puoi usarle anche a mano, senza Mac. "Verifica cartella" e "Premiazione" si accendono solo a mano.</p>
       </div>
       <div class="card">
-        <h3>Il Cervellone</h3>
+        <h3>Effetti durante il quiz</h3>
         <div id="quizLevel"></div>
         <div id="quizFx"></div>
       </div>
@@ -277,6 +277,6 @@
   <div class="toast" id="toast"></div>
   <div class="countdown" id="countdown" hidden></div>
   <div class="screen-dim" id="screenDim"></div>
-  <script type="module" src="js/app.js?v=2812-2100"></script>
+  <script type="module" src="js/app.js?v=3112-1025"></script>
 </body>
 </html>
